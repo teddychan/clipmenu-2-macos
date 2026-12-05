@@ -311,8 +311,8 @@
 "Finder's Get Info panel now shows ClipMenu's copyright, the same line the About pane shows." = "La fenêtre Lire les informations du Finder affiche désormais le copyright de ClipMenu, la même ligne que celle du panneau À propos.";
 
 /* What's New (2.21.1) */
-"app.whatsNew.summary" = "La langue restaurée s'applique immédiatement.";
-"app.whatsNew.fixed1" = "La restauration d'une sauvegarde des réglages actualise la langue de l'app sans redémarrer ClipMenu.";
+"app.whatsNew.summary" = "L'ajout d'actions dans les Réglages fonctionne de nouveau.";
+"app.whatsNew.fixed1" = "Dans Réglages > Action, cliquer sur une action ou un dossier du panneau de gauche le sélectionne désormais, ce qui permet d'ajouter des actions comme le script Reverse avec le bouton →.";
 
 "All settings, including language and shortcuts" = "Tous les réglages, dont la langue et les raccourcis";
 "Snippets and folders" = "Extraits et dossiers";

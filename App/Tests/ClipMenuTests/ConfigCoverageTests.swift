@@ -111,7 +111,7 @@ import DragonKit
 
     @Test func contentHasDateAndSummary() {
         let content = WhatsNewConfig.content
-        #expect(content.date == "2026-11-08")
+        #expect(content.date == "2026-12-05")
         #expect(!content.summary.isEmpty)
     }
 
