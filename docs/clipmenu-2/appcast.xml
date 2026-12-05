@@ -3,13 +3,13 @@
     <channel>
         <title>ClipMenu 2</title>
         <item>
-            <title>2.24.2</title>
-            <pubDate>Sun, 08 Nov 2026 15:11:54 +0000</pubDate>
-            <sparkle:version>155</sparkle:version>
-            <sparkle:shortVersionString>2.24.2</sparkle:shortVersionString>
+            <title>2.24.3</title>
+            <pubDate>Sat, 05 Dec 2026 08:07:05 +0000</pubDate>
+            <sparkle:version>159</sparkle:version>
+            <sparkle:shortVersionString>2.24.3</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/teddychan/clipmenu-2-macos/releases/download/v2.24.2/ClipMenu-2-v2.24.2.zip" length="2610131" type="application/octet-stream" sparkle:edSignature="GqeZQq/iEa8s7Qb8zIaKIkevdh4LtHNUPdcBAYBBlD5AJv6X0qVq9wx55yghkIIBXYW2etyfTgONMZcgK34IDA=="/>
+            <enclosure url="https://github.com/teddychan/clipmenu-2-macos/releases/download/v2.24.3/ClipMenu-2-v2.24.3.zip" length="2611510" type="application/octet-stream" sparkle:edSignature="Po9FhTnyt+0x0oX7HxOneam4GfAVIiVafL2ju0PiYhpWRvRFSAGGvrQPbocaHg7MPbxyfaJUXYXozJHd5wKHCQ=="/>
         </item>
     </channel>
 </rss>
