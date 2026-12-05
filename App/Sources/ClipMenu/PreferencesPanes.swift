@@ -583,10 +583,13 @@ struct ActionPreferencesView: View {
 struct ActionTreeEditorView: View {
     @State private var userNodes: [ActionNode] = ActionStore.load()
     @State private var segment = 0
+    // Held in state, not computed: each build mints fresh UUIDs, so rebuilding it
+    // on every redraw left the selection matching no row (#140).
+    @State private var palette: [ActionNode] = Self.palette(for: 0)
     @State private var paletteSelection: ActionNode.ID?
     @State private var treeSelection: ActionNode.ID?
 
-    private var palette: [ActionNode] {
+    private static func palette(for segment: Int) -> [ActionNode] {
         switch segment {
         case 1:  return ActionStore.bundledNodes()
         case 2:  return ActionStore.usersNodes()
@@ -605,6 +608,10 @@ struct ActionTreeEditorView: View {
                         Text(L("User Script")).tag(2)
                     }
                     .pickerStyle(.segmented).labelsHidden()
+                    .onChange(of: segment) { _, newValue in
+                        palette = Self.palette(for: newValue)
+                        paletteSelection = nil
+                    }
                     List(selection: $paletteSelection) {
                         OutlineGroup(palette, children: \.children) { node in
                             Text(node.title).tag(node.id)

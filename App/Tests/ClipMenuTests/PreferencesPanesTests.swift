@@ -283,6 +283,35 @@ struct ActionTreeEditorPaneTests {
         let lists = try view.inspect().findAll(ViewType.List.self).count
         #expect(lists >= 2)
     }
+
+    /// Issue #140: clicking a palette row selected nothing. The click sets the
+    /// selection, which redraws the view; the palette was rebuilt with fresh UUIDs
+    /// on every redraw, so the selected id matched no row, the → button stayed
+    /// disabled and folders collapsed. Drives the real AppKit outline view, since
+    /// ViewInspector can't observe @State across redraws.
+    @Test func paletteSelectionSurvivesRedraw() throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: ActionTreeEditorView())
+        window.orderBack(nil)
+        defer { window.close() }
+        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.3)) }
+        func tables(in view: NSView) -> [NSTableView] {
+            ((view as? NSTableView).map { [$0] } ?? []) + view.subviews.flatMap(tables)
+        }
+        settle()
+        // The palette is the leftmost list; the user's tree sits to its right.
+        let palette = try #require(tables(in: window.contentView!).min {
+            $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX
+        })
+        #expect(palette.numberOfRows > 0)
+
+        palette.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        settle()
+
+        #expect(palette.selectedRow == 0)
+    }
 }
 
 // MARK: - Shortcuts pane
