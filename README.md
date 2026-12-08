@@ -199,6 +199,24 @@ Use `scripts/run.sh` rather than `swift run`: it builds, assembles
 status-bar item and agent behavior only work from inside a `.app` bundle — `swift run`
 launches a bare executable.
 
+To try a local build alongside an installed copy of ClipMenu 2, use the debug runner
+instead. It assembles `ClipMenu 2 Debug.app` (bundle id `com.dragonapp.clipmenu-2.debug`),
+installs it as `~/Applications/ClipMenu 2 Debug.app` (replacing the previous copy) and
+launches it from there, with its own name, permissions and settings. It takes the build
+number and commit date as arguments, so the script itself never runs git. Read both
+with git first:
+
+```bash
+git rev-list --count HEAD
+git log -1 --format=%cI
+```
+
+then pass the two printed values to the script, from `App/`, as its own command:
+
+```bash
+cd App && bash scripts/run-debug.sh 1468 2026-12-08T16:55:11+08:00
+```
+
 ### Project layout
 
 - `App/` — the Swift app: `Sources/`, `Tests/`, bundled `Resources/`, and `scripts/`,
