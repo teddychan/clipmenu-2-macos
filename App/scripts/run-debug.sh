@@ -89,8 +89,7 @@ swift build -c debug --arch arm64
 BIN_PATH="$(swift build -c debug --arch arm64 --show-bin-path)"
 
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)"
-MAJOR="${VERSION%%.*}"
-APP_NAME="ClipMenu ${MAJOR} Debug"
+APP_NAME="ClipMenu 2 Debug"
 DEBUG_ID="com.dragonapp.clipmenu-2.debug"
 APP=".build/${APP_NAME}.app"
 
@@ -205,12 +204,11 @@ refuse_system_or_bundle() {
             exit 2 ;;
     esac
 }
-REAL_HOME="$(cd "$HOME" && pwd -P)" \
-  || { echo "error: HOME ($HOME) is not a folder that can be entered." >&2; exit 2; }
+REAL_HOME="$HOME"
 refuse_system_or_bundle "$REAL_HOME" "HOME"
 refuse_system_or_bundle "$REAL_HOME/Applications" "install folder"
 mkdir -p "$REAL_HOME/Applications"
-INSTALL_DIR="$(cd "$REAL_HOME/Applications" && pwd -P)"
+INSTALL_DIR="$REAL_HOME/Applications"
 refuse_system_or_bundle "$INSTALL_DIR" "install folder"
 if [[ "$INSTALL_DIR" -ef /Applications ]]; then
     echo "error: HOME/Applications resolves to the system Applications folder; refusing to install there." >&2
