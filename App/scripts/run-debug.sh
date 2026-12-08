@@ -3,14 +3,67 @@
 # safely NEXT TO the installed release. Per dragon-mac-ops "Test / debug builds":
 # the debug build gets bundle id com.dragonapp.clipmenu-2.debug and the name
 # "ClipMenu 2 Debug", so it has its own TCC entry + UserDefaults domain and never
-# fights the installed app's menu-bar/login-item instance.
+# fights the installed app's menu-bar/login-item instance. It is installed as
+# ~/Applications/ClipMenu 2 Debug.app, apart from the release copy in /Applications.
 #
 # (clipmenu-2 is SwiftPM, not Xcode, so this adapts the skill's xcodebuild template
 # to `swift build` + the same .app assembly as scripts/run.sh.)
 #
-# Usage:  ./scripts/run-debug.sh
+# Usage, from App/ (the package root): bash scripts/run-debug.sh <build-number> <commit-date>
+#
+#   git rev-list --count HEAD                                  # prints e.g. 1468
+#   git log -1 --format=%cI                                    # prints e.g. 2026-12-08T16:55:11+08:00
+#   bash scripts/run-debug.sh 1468 2026-12-08T16:55:11+08:00   # then, as its own command
+#
+# The build number and commit date come in as arguments, so the script itself never runs git.
+# A sandboxed caller that refuses git on the same command line as a build and file writes can
+# read both values with git in one call, then pass them to this script as literals in the next.
 set -euo pipefail
-cd "$(dirname "$0")/.."            # package root (App/), which also holds the bundle inputs
+
+# Run from the package root (App/), which also holds the bundle inputs. The script doesn't cd
+# there itself: a sandboxed caller has to see which checkout it builds, and a directory computed
+# at run time hides that.
+if [[ ! -f Package.swift || ! -f Info.plist || ! -f scripts/run-debug.sh ]]; then
+    echo "error: run this from the package root: cd App && bash scripts/run-debug.sh …" >&2
+    exit 2
+fi
+
+if [[ $# -ne 2 ]]; then
+    echo "usage: bash scripts/run-debug.sh <build-number> <commit-date>" >&2
+    echo "       the commit count and the commit's ISO 8601 date; see the Usage note at the top." >&2
+    exit 2
+fi
+BUILD="$1"
+COMMIT_DATE="$2"
+if [[ ! "$BUILD" =~ ^[0-9]+$ ]]; then
+    echo "error: build number must be the git commit count, got '$BUILD'." >&2
+    exit 2
+fi
+# The whole of git's %cI form: 2026-12-08T16:55:11+08:00, or Z for UTC.
+commit_date_form='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:[0-9]{2})$'
+if [[ ! "$COMMIT_DATE" =~ $commit_date_form ]]; then
+    echo "error: commit date must be the commit's ISO 8601 timestamp (git log -1 --format=%cI), got '$COMMIT_DATE'." >&2
+    exit 2
+fi
+
+# The install goes under $HOME, so an empty or relative HOME must not turn it into
+# /Applications or a path under the checkout, a . or .. component (/Users/..) could climb out
+# of it, and a symlinked ~/Applications could point anywhere. The install step also refuses a
+# folder that is /Applications under another name.
+absolute_path_form='^[/][^/]'
+if [[ ! "$HOME" =~ $absolute_path_form ]]; then
+    echo "error: HOME must be set to an absolute path." >&2
+    exit 2
+fi
+dot_component_form='(^|[/])[.][.]?([/]|$)'
+if [[ "$HOME" =~ $dot_component_form ]]; then
+    echo "error: HOME must not hold a . or .. path component." >&2
+    exit 2
+fi
+if [[ -L "$HOME/Applications" ]]; then
+    echo "error: refusing to install through a symlinked Applications folder." >&2
+    exit 2
+fi
 
 # Compile the SAME product the release ships: CLIPMENU_SPARKLE=1 links
 # DragonKitUpdates and defines SPARKLE, so the debug build exercises the direct /
@@ -33,23 +86,18 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_PATH/ClipMenu" "$APP/Contents/MacOS/ClipMenu"
 cp Info.plist "$APP/Contents/Info.plist"
 
-pb=/usr/libexec/PlistBuddy
-"$pb" -c "Set :CFBundleIdentifier ${DEBUG_ID}" "$APP/Contents/Info.plist"
-"$pb" -c "Set :CFBundleName ${APP_NAME}" "$APP/Contents/Info.plist"
-"$pb" -c "Add :CFBundleDisplayName string ${APP_NAME}" "$APP/Contents/Info.plist" 2>/dev/null \
-  || "$pb" -c "Set :CFBundleDisplayName ${APP_NAME}" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier ${DEBUG_ID}" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleName ${APP_NAME}" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string ${APP_NAME}" "$APP/Contents/Info.plist" 2>/dev/null \
+  || /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName ${APP_NAME}" "$APP/Contents/Info.plist"
 
-# Build number = git commit count (monotonic); About shows "Version X (build)".
-BUILD="$(git rev-list --count HEAD 2>/dev/null || echo "$VERSION")"
-"$pb" -c "Set :CFBundleVersion ${BUILD}" "$APP/Contents/Info.plist"
+# Build number = git commit count (monotonic), passed in; About shows "Version X (build)".
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD}" "$APP/Contents/Info.plist"
 
-# Commit timestamp (%cI) for About's version line; DragonAbout drops the timestamp
-# when the key is absent rather than falling back to the executable's mtime.
-COMMIT_DATE="$(git log -1 --format=%cI 2>/dev/null || true)"
-if [ -n "$COMMIT_DATE" ]; then
-    "$pb" -c "Set :DragonCommitDate ${COMMIT_DATE}" "$APP/Contents/Info.plist" 2>/dev/null \
-      || "$pb" -c "Add :DragonCommitDate string ${COMMIT_DATE}" "$APP/Contents/Info.plist"
-fi
+# Commit timestamp (%cI), passed in, for About's version line; DragonAbout drops the
+# timestamp when the key is absent rather than falling back to the executable's mtime.
+/usr/libexec/PlistBuddy -c "Set :DragonCommitDate ${COMMIT_DATE}" "$APP/Contents/Info.plist" 2>/dev/null \
+  || /usr/libexec/PlistBuddy -c "Add :DragonCommitDate string ${COMMIT_DATE}" "$APP/Contents/Info.plist"
 
 # Mark the CHANNEL, never the version. This block used to append " (Debug)" to
 # CFBundleShortVersionString — which is the one string the public release tag is
@@ -59,14 +107,14 @@ fi
 # presentation: DragonKit ≥3.3.0 reads DragonBuildChannel and renders
 # "v2.20.1 Debug (1234)" in About, so a screenshot still can't be mistaken for the
 # release build — which was the original reason for the suffix.
-SHORT_VERSION="$("$pb" -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
+SHORT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 if ! [[ "$SHORT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     echo "error: CFBundleShortVersionString is '${SHORT_VERSION}', not a numeric X.Y.Z candidate." >&2
     echo "       Fix App/Info.plist: the public vX.Y.Z tag is checked against this field." >&2
     exit 1
 fi
-"$pb" -c "Set :DragonBuildChannel Debug" "$APP/Contents/Info.plist" 2>/dev/null \
-  || "$pb" -c "Add :DragonBuildChannel string Debug" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :DragonBuildChannel Debug" "$APP/Contents/Info.plist" 2>/dev/null \
+  || /usr/libexec/PlistBuddy -c "Add :DragonBuildChannel string Debug" "$APP/Contents/Info.plist"
 
 # Never update. This bundle would otherwise inherit the release's SUFeedURL, so a
 # check would offer the PRODUCTION appcast and "updating" would swap the debug build
@@ -77,11 +125,11 @@ fi
 # Every route — pane, toggles, button, menu item — then goes inert at the DATA layer
 # rather than depending on some UI remembering to hide itself. The standard across all
 # five Dragon apps. `|| true` because Delete errors when the key is already absent.
-"$pb" -c "Delete :SUFeedURL" "$APP/Contents/Info.plist" 2>/dev/null || true
+/usr/libexec/PlistBuddy -c "Delete :SUFeedURL" "$APP/Contents/Info.plist" 2>/dev/null || true
 # Belt to that brace, and what stops a scheduled check even if a feed ever came back
 # from user defaults. Add, not Set: the release Info.plist doesn't carry the key.
-"$pb" -c "Set :SUEnableAutomaticChecks false" "$APP/Contents/Info.plist" 2>/dev/null \
-  || "$pb" -c "Add :SUEnableAutomaticChecks bool false" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :SUEnableAutomaticChecks false" "$APP/Contents/Info.plist" 2>/dev/null \
+  || /usr/libexec/PlistBuddy -c "Add :SUEnableAutomaticChecks bool false" "$APP/Contents/Info.plist"
 
 cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
@@ -101,7 +149,8 @@ fi
 # Prefer the stable "ClipMenu Dev" identity (keeps the debug bundle's TCC grant
 # across rebuilds); fall back to ad-hoc.
 SIGN_IDENTITY="ClipMenu Dev"
-if security find-identity -p codesigning 2>/dev/null | grep -q "$SIGN_IDENTITY"; then
+if identities=$(security find-identity -p codesigning 2>/dev/null) \
+  && [[ "$identities" =~ "\"$SIGN_IDENTITY\"" ]]; then
     IDENTITY="$SIGN_IDENTITY"
     echo "Signing debug build with: $SIGN_IDENTITY"
 else
@@ -115,22 +164,35 @@ codesign --force --deep --sign "$IDENTITY" "$APP" 2>/dev/null || true
 
 echo "Assembled $APP (id ${DEBUG_ID})"
 
-# Install into /Applications, where the release copy lives too, replacing the
-# previous Debug copy outright. The rm -rf below runs in /Applications, so refuse
-# unless the identity is the Debug one.
-INSTALLED="/Applications/${APP_NAME}.app"
-[[ "$APP_NAME" == *" Debug" && "$DEBUG_ID" == *.debug ]] \
-  || { echo "error: refusing to install a non-Debug identity into /Applications" >&2; exit 1; }
+# Install into the user's own ~/Applications, which needs no admin rights, apart from the
+# release copy in /Applications, replacing the previous Debug copy outright. The rm -rf
+# below runs there, so refuse unless the identity is exactly the Debug one.
+if [[ "$APP_NAME" != "ClipMenu 2 Debug" ]]; then
+    echo "error: refusing to stop or replace a non-Debug name: $APP_NAME" >&2
+    exit 1
+fi
+if [[ "$DEBUG_ID" != "com.dragonapp.clipmenu-2.debug" ]]; then
+    echo "error: refusing to stop or replace a non-Debug bundle id: $DEBUG_ID" >&2
+    exit 1
+fi
+INSTALL_DIR="$HOME/Applications"
+INSTALLED="$INSTALL_DIR/${APP_NAME}.app"
 
 # Quit ONLY the running debug instance, found by its .debug bundle id (never the
-# installed release, whose id differs). This also catches a Debug copy launched
-# from an older build folder.
+# installed release, whose id differs; both run an executable named ClipMenu, so a
+# process-name match would hit the release too). This also catches a Debug copy
+# launched from an older install or build folder.
 for ASN in $(lsappinfo find bundleid="$DEBUG_ID" | grep -oE 'ASN:0x[0-9a-f]+-0x[0-9a-f]+-' || true); do
     PID="$(lsappinfo info -only pid "$ASN" | grep -oE 'pid"? ?= ?[0-9]+' | grep -oE '[0-9]+$' || true)"
     [ -n "$PID" ] && kill "$PID" 2>/dev/null || true
 done
 sleep 1
 
+mkdir -p "$INSTALL_DIR"
+if [[ "$INSTALL_DIR" -ef /Applications ]]; then
+    echo "error: HOME/Applications resolves to the system Applications folder; refusing to install there." >&2
+    exit 2
+fi
 rm -rf "$INSTALLED"
 ditto "$APP" "$INSTALLED"
 echo "Installed $INSTALLED"
