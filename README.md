@@ -211,10 +211,11 @@ git rev-list --count HEAD
 git log -1 --format=%cI
 ```
 
-then pass the two printed values to the script, from `App/`, as its own command:
+then pass the two printed values to the script as its own command, from the repository
+root (the subshell leaves your shell where it was):
 
 ```bash
-cd App && bash scripts/run-debug.sh 1468 2026-12-08T16:55:11+08:00
+(cd App && bash scripts/run-debug.sh 1468 2026-12-08T16:55:11+08:00)
 ```
 
 ### Project layout
