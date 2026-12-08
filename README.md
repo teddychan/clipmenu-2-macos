@@ -184,7 +184,7 @@ it; don't make a new one. A new certificate, even with the same name, changes th
 designated requirement, so macOS would ask for the Accessibility grant again.
 `scripts/run-debug.sh` signs only with that certificate, pinned by its SHA-1 fingerprint
 `975B9679A2F7EB512FE55179AEDC160C2008BA8D`, and stops with an error when it is missing
-rather than ad-hoc signing. `scripts/run.sh` also uses it when present.
+rather than ad-hoc signing. `scripts/run.sh` does the same, with the same pinned certificate.
 
 ## Building from source
 
