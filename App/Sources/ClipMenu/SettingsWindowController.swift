@@ -48,7 +48,6 @@ final class SettingsWindowController: NSObject {
                 panesBuilder: { [weak self] in self?.settingsPanes ?? [] },
                 selection: selection
             )
-            .modelContainer(AppStore.container)
         )
         // Selector-based observers (both notifications post on the main thread).
         NotificationCenter.default.addObserver(
@@ -213,6 +212,10 @@ private struct SettingsRoot: View {
         // language change — not on every pane selection (SettingsPaneList's job).
         SettingsPaneList(appName: appName, panes: panesBuilder(), selection: selection)
             .dragonLocalized()
+            // Applied here, not at the `DragonSettingsWindowController(rootView:)` call site: there
+            // `.modelContainer(...)` made the argument an opaque `some View`, whose conformance
+            // Swift 6.4 can't prove nonisolated ([#IsolatedConformances]).
+            .modelContainer(AppStore.container)
     }
 }
 
