@@ -157,17 +157,22 @@ if [ -d "$BIN_PATH/Sparkle.framework" ]; then
     chmod -R u+w "$APP/Contents/Frameworks/Sparkle.framework"
 fi
 
-# Prefer the stable "ClipMenu Dev" identity (keeps the debug bundle's TCC grant
-# across rebuilds); fall back to ad-hoc.
+# Always sign with the shared, stable self-signed "ClipMenu Dev" identity, never ad-hoc.
+# macOS keys the Accessibility grant on the bundle id plus the designated requirement;
+# with this certificate the requirement is the same every build, so the grant survives
+# rebuilds and reinstalls. An ad-hoc signature changes it every build, so a missing
+# identity stops the build here instead of quietly costing the grant.
 SIGN_IDENTITY="ClipMenu Dev"
-if identities=$(security find-identity -p codesigning 2>/dev/null) \
-  && [[ "$identities" =~ "\"$SIGN_IDENTITY\"" ]]; then
-    IDENTITY="$SIGN_IDENTITY"
-    echo "Signing debug build with: $SIGN_IDENTITY"
-else
-    IDENTITY="-"
-    echo "Ad-hoc signing — macOS re-prompts for permissions each rebuild."
+if ! identities=$(security find-identity -p codesigning 2>/dev/null) \
+  || [[ ! "$identities" =~ "\"$SIGN_IDENTITY\"" ]]; then
+    echo "error: the \"$SIGN_IDENTITY\" code-signing identity is not in the keychain." >&2
+    echo "       The Debug build is never ad-hoc signed: that would reset its Accessibility" >&2
+    echo "       grant on every rebuild. Install the shared ClipMenu Dev certificate (the one" >&2
+    echo "       Ice 2 Debug uses) and run again. The installed Debug copy is untouched." >&2
+    exit 1
 fi
+IDENTITY="$SIGN_IDENTITY"
+echo "Signing debug build with: $SIGN_IDENTITY"
 # A failed signature stops here, before the installed Debug copy is stopped or replaced.
 if [ -d "$APP/Contents/Frameworks/Sparkle.framework" ]; then
     codesign --force --deep --sign "$IDENTITY" "$APP/Contents/Frameworks/Sparkle.framework" \
