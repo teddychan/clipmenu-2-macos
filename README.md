@@ -179,7 +179,9 @@ you press ⌘V.
 That is expected of a locally built app that is ad-hoc signed: macOS treats each build
 as a new application. Create a stable self-signed "ClipMenu Dev" code-signing
 certificate (Keychain Access ▸ Certificate Assistant) and `scripts/run.sh` will sign
-with it, so the grant survives rebuilds.
+with it, so the grant survives rebuilds. `scripts/run-debug.sh` requires that
+certificate: it signs the Debug app only with "ClipMenu Dev" and stops with an error
+when the identity is missing, rather than ad-hoc signing it.
 
 ## Building from source
 
