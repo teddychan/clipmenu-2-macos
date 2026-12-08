@@ -88,7 +88,6 @@ export CLIPMENU_SPARKLE=1         # include the Sparkle updater locally
 swift build -c debug --arch arm64
 BIN_PATH="$(swift build -c debug --arch arm64 --show-bin-path)"
 
-VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)"
 APP_NAME="ClipMenu 2 Debug"
 DEBUG_ID="com.dragonapp.clipmenu-2.debug"
 APP=".build/${APP_NAME}.app"
@@ -205,11 +204,23 @@ refuse_system_or_bundle() {
     esac
 }
 REAL_HOME="$HOME"
-refuse_system_or_bundle "$REAL_HOME" "HOME"
-refuse_system_or_bundle "$REAL_HOME/Applications" "install folder"
-mkdir -p "$REAL_HOME/Applications"
 INSTALL_DIR="$REAL_HOME/Applications"
+refuse_system_or_bundle "$REAL_HOME" "HOME"
 refuse_system_or_bundle "$INSTALL_DIR" "install folder"
+# Validation only: the physical paths below are never used as write targets. A symlinked
+# HOME (or ancestor) can resolve into /Applications or an app bundle while the alias looks fine.
+PHYS_HOME="$(cd "$REAL_HOME" && pwd -P)" \
+  || { echo "error: HOME ($HOME) is not an existing folder that can be entered; refusing." >&2; exit 2; }
+refuse_system_or_bundle "$PHYS_HOME" "HOME (physical)"
+if [[ -e "$INSTALL_DIR" ]]; then
+    PHYS_INSTALL="$(cd "$INSTALL_DIR" && pwd -P)" \
+      || { echo "error: $INSTALL_DIR cannot be entered; refusing." >&2; exit 2; }
+    refuse_system_or_bundle "$PHYS_INSTALL" "install folder (physical)"
+fi
+mkdir -p "$INSTALL_DIR"
+PHYS_INSTALL="$(cd "$INSTALL_DIR" && pwd -P)" \
+  || { echo "error: $INSTALL_DIR cannot be entered; refusing." >&2; exit 2; }
+refuse_system_or_bundle "$PHYS_INSTALL" "install folder (physical)"
 if [[ "$INSTALL_DIR" -ef /Applications ]]; then
     echo "error: HOME/Applications resolves to the system Applications folder; refusing to install there." >&2
     exit 2
