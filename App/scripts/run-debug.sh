@@ -39,15 +39,18 @@ if [[ ! "$BUILD" =~ ^[0-9]+$ ]]; then
     echo "error: build number must be the git commit count, got '$BUILD'." >&2
     exit 2
 fi
-# The whole of git's %cI form: 2026-12-08T16:55:11+08:00, or Z for UTC.
-commit_date_form='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:[0-9]{2})$'
+# The whole of git's %cI form: 2026-12-08T16:55:11+08:00, or Z for UTC, with the time and
+# offset fields in range (hours 00-23, offset hours 00-14).
+commit_date_form='^[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](Z|[+-](0[0-9]|1[0-4]):[0-5][0-9])$'
 if [[ ! "$COMMIT_DATE" =~ $commit_date_form ]]; then
     echo "error: commit date must be the commit's ISO 8601 timestamp (git log -1 --format=%cI), got '$COMMIT_DATE'." >&2
     exit 2
 fi
-# Round trip, because date -j rolls an impossible date (Feb 30) over instead of failing.
-if [[ "$(date -j -f '%Y-%m-%dT%H:%M:%S' "${COMMIT_DATE:0:19}" +%Y-%m-%dT%H:%M:%S 2>/dev/null)" != "${COMMIT_DATE:0:19}" ]]; then
-    echo "error: commit date '$COMMIT_DATE' is not a real calendar date and time." >&2
+# Round-trip the calendar date only, because date -j rolls an impossible date (Feb 30) over
+# instead of failing. The time is range-checked by the pattern above, not round-tripped, since
+# a local DST gap would reject a valid commit time.
+if [[ "$(date -j -f '%Y-%m-%d' "${COMMIT_DATE:0:10}" +%Y-%m-%d 2>/dev/null)" != "${COMMIT_DATE:0:10}" ]]; then
+    echo "error: commit date '$COMMIT_DATE' is not a real calendar date." >&2
     exit 2
 fi
 
@@ -190,16 +193,25 @@ if [[ "$DEBUG_ID" != "com.dragonapp.clipmenu-2.debug" ]]; then
 fi
 # Resolve HOME and the install folder to real paths before anything is stopped or deleted,
 # and refuse the system Applications folder (under either of its names), anywhere under it,
-# and anywhere inside an app bundle.
+# and anywhere inside an app bundle. The volume is usually case-insensitive and pwd -P keeps
+# the caller's spelling (/applications), so compare lowercased paths. HOME is checked before
+# the mkdir, so a refused place never gets a folder created in it.
+refuse_system_or_bundle() {
+    local lower
+    lower="$(printf '%s/' "$1" | tr '[:upper:]' '[:lower:]')"
+    case "$lower" in
+        /applications/*|/system/volumes/data/applications/*|*.app/*)
+            echo "error: $2 $1 is in the system Applications folder or an app bundle; refusing." >&2
+            exit 2 ;;
+    esac
+}
 REAL_HOME="$(cd "$HOME" && pwd -P)" \
   || { echo "error: HOME ($HOME) is not a folder that can be entered." >&2; exit 2; }
+refuse_system_or_bundle "$REAL_HOME" "HOME"
+refuse_system_or_bundle "$REAL_HOME/Applications" "install folder"
 mkdir -p "$REAL_HOME/Applications"
 INSTALL_DIR="$(cd "$REAL_HOME/Applications" && pwd -P)"
-case "$INSTALL_DIR/" in
-    /Applications/*|/System/Volumes/Data/Applications/*|*.app/*)
-        echo "error: install folder $INSTALL_DIR is in the system Applications folder or an app bundle; refusing." >&2
-        exit 2 ;;
-esac
+refuse_system_or_bundle "$INSTALL_DIR" "install folder"
 if [[ "$INSTALL_DIR" -ef /Applications ]]; then
     echo "error: HOME/Applications resolves to the system Applications folder; refusing to install there." >&2
     exit 2
@@ -224,7 +236,15 @@ if [[ -n "$PIDS" ]]; then
         sleep 0.5
     done
     PIDS="$(debug_pids)"
-    [[ -z "$PIDS" ]] || kill -9 $PIDS 2>/dev/null || true
+    if [[ -n "$PIDS" ]]; then
+        kill -9 $PIDS 2>/dev/null || true
+        sleep 1
+    fi
+    PIDS="$(debug_pids)"
+    if [[ -n "$PIDS" ]]; then
+        echo "error: ${APP_NAME} (pid $PIDS) is still running after SIGTERM and SIGKILL; the installed Debug copy is untouched." >&2
+        exit 1
+    fi
 fi
 
 rm -rf "$INSTALLED"
