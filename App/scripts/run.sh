@@ -12,6 +12,24 @@ set -euo pipefail
 cd "$(dirname "$0")/.."           # package root (App/), which also holds the bundle inputs
 CONFIG="${1:-debug}"
 
+# Sign only with the shared self-signed "ClipMenu Dev" identity, pinned by SHA-1 (the same one
+# run-debug.sh and Ice 2 Debug use), so the Accessibility (TCC) grant survives rebuilds. There is
+# no ad-hoc fallback: an ad-hoc build under this bundle id would replace the stable identity and
+# silently cost the grant. Checked first, before the build or anything under .build is touched.
+# No `-v`: the self-signed cert is reported "not trusted", which `-v` would hide; it signs fine.
+SIGN_IDENTITY_NAME="ClipMenu Dev"
+SIGN_IDENTITY_SHA1="975B9679A2F7EB512FE55179AEDC160C2008BA8D"
+if ! identities=$(security find-identity -p codesigning 2>/dev/null) \
+  || ! grep -qE "^ *[0-9]+\) ${SIGN_IDENTITY_SHA1} \"${SIGN_IDENTITY_NAME}\"" <<<"$identities"; then
+    echo "error: the shared \"$SIGN_IDENTITY_NAME\" code-signing identity (SHA-1 $SIGN_IDENTITY_SHA1)" >&2
+    echo "       is not in the keychain. This build is never ad-hoc signed, nor signed with any" >&2
+    echo "       other certificate: either would reset its Accessibility grant. Import the existing" >&2
+    echo "       shared ClipMenu Dev identity (the one Ice 2 Debug uses; do not make a new one) and" >&2
+    echo "       run again. Nothing was built or replaced." >&2
+    exit 1
+fi
+IDENTITY="$SIGN_IDENTITY_SHA1"
+
 # Build the direct / Developer ID variant: compile in Sparkle so the auto-update
 # UI is present locally. This mirrors .github/workflows/release.yml; the Mac App
 # Store build (scripts/build-appstore.sh) deliberately leaves this unset, so Sparkle
@@ -89,31 +107,17 @@ if [ -d "$BIN_PATH/Sparkle.framework" ]; then
     chmod -R u+w "$APP/Contents/Frameworks/Sparkle.framework"
 fi
 
-# Code-sign. Prefer a stable self-signed identity named "$SIGN_IDENTITY" if it
-# exists in the keychain: signing with a stable identity keeps the Accessibility
-# (TCC) grant across rebuilds, so you grant it once. Fall back to ad-hoc (whose
-# hash changes every build, forcing a re-grant). To create the identity, see
-# scripts/run.sh header / the README: Keychain Access ▸ Certificate Assistant ▸
-# Create a Certificate… (Self-Signed Root, type "Code Signing"), name it below.
-SIGN_IDENTITY="ClipMenu Dev"
-# Note: no `-v` — a self-signed dev cert is reported "not trusted" (Gatekeeper
-# won't honor it), but it signs fine and TCC keys on the stable identity, which
-# is all we need. `-v` would hide it.
-if security find-identity -p codesigning 2>/dev/null | grep -q "$SIGN_IDENTITY"; then
-    IDENTITY="$SIGN_IDENTITY"
-    echo "Signing with identity: $SIGN_IDENTITY (TCC grant persists across rebuilds)"
-else
-    IDENTITY="-"
-    echo "Ad-hoc signing ($SIGN_IDENTITY not found) — Accessibility grant resets each rebuild."
-fi
+echo "Signing with: $SIGN_IDENTITY_NAME ($SIGN_IDENTITY_SHA1) (TCC grant persists across rebuilds)"
 # Sign the embedded Sparkle framework inside-out, before sealing the app — a
 # nested framework must be signed first or the app's seal won't validate it.
 # --deep is fine for a local dev build; release.yml signs each nested component
 # explicitly with the hardened runtime for notarization.
 if [ -d "$APP/Contents/Frameworks/Sparkle.framework" ]; then
-    codesign --force --deep --sign "$IDENTITY" "$APP/Contents/Frameworks/Sparkle.framework" 2>/dev/null || true
+    codesign --force --deep --sign "$IDENTITY" "$APP/Contents/Frameworks/Sparkle.framework" \
+      || { echo "error: codesign failed on Sparkle.framework" >&2; exit 1; }
 fi
-codesign --force --sign "$IDENTITY" "$APP" 2>/dev/null || true
+codesign --force --sign "$IDENTITY" "$APP" \
+  || { echo "error: codesign failed on $APP" >&2; exit 1; }
 
 echo "Assembled $APP"
 # Relaunch cleanly if a previous instance of THIS bundle is running.
