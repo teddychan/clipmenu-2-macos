@@ -177,11 +177,14 @@ you press ⌘V.
 ### The permission grant resets after every build
 
 That is expected of a locally built app that is ad-hoc signed: macOS treats each build
-as a new application. Create a stable self-signed "ClipMenu Dev" code-signing
-certificate (Keychain Access ▸ Certificate Assistant) and `scripts/run.sh` will sign
-with it, so the grant survives rebuilds. `scripts/run-debug.sh` requires that
-certificate: it signs the Debug app only with "ClipMenu Dev" and stops with an error
-when the identity is missing, rather than ad-hoc signing it.
+as a new application. The Debug build avoids it by signing with the shared, self-signed
+"ClipMenu Dev" identity (the same one Ice 2 Debug uses). Import that existing identity
+(certificate and private key) into your login keychain from where the maintainer keeps
+it; don't make a new one. A new certificate, even with the same name, changes the
+designated requirement, so macOS would ask for the Accessibility grant again.
+`scripts/run-debug.sh` signs only with that certificate, pinned by its SHA-1 fingerprint
+`975B9679A2F7EB512FE55179AEDC160C2008BA8D`, and stops with an error when it is missing
+rather than ad-hoc signing. `scripts/run.sh` also uses it when present.
 
 ## Building from source
 

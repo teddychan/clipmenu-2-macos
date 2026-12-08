@@ -162,17 +162,26 @@ fi
 # with this certificate the requirement is the same every build, so the grant survives
 # rebuilds and reinstalls. An ad-hoc signature changes it every build, so a missing
 # identity stops the build here instead of quietly costing the grant.
-SIGN_IDENTITY="ClipMenu Dev"
+#
+# The identity is pinned by its certificate's SHA-1 fingerprint, not its name: the
+# requirement names that exact certificate ("certificate leaf = H\"…\""), so a second
+# certificate also called "ClipMenu Dev", or a keychain identity preference, would sign
+# with a different requirement and drop the grant just the same. Pinned, an expired or
+# duplicate same-name certificate does not matter. The self-signed certificate is not
+# trusted by the system, so look it up without -v (valid only), which would hide it.
+SIGN_IDENTITY_NAME="ClipMenu Dev"
+SIGN_IDENTITY_SHA1="975B9679A2F7EB512FE55179AEDC160C2008BA8D"
 if ! identities=$(security find-identity -p codesigning 2>/dev/null) \
-  || [[ ! "$identities" =~ "\"$SIGN_IDENTITY\"" ]]; then
-    echo "error: the \"$SIGN_IDENTITY\" code-signing identity is not in the keychain." >&2
-    echo "       The Debug build is never ad-hoc signed: that would reset its Accessibility" >&2
-    echo "       grant on every rebuild. Install the shared ClipMenu Dev certificate (the one" >&2
-    echo "       Ice 2 Debug uses) and run again. The installed Debug copy is untouched." >&2
+  || ! grep -qE "^ *[0-9]+\) ${SIGN_IDENTITY_SHA1} \"${SIGN_IDENTITY_NAME}\"" <<<"$identities"; then
+    echo "error: the shared \"$SIGN_IDENTITY_NAME\" code-signing identity (SHA-1 $SIGN_IDENTITY_SHA1)" >&2
+    echo "       is not in the keychain. The Debug build is never ad-hoc signed, nor signed with" >&2
+    echo "       any other certificate: either would reset its Accessibility grant. Import the" >&2
+    echo "       existing shared ClipMenu Dev identity (the one Ice 2 Debug uses; do not make a new" >&2
+    echo "       one) and run again. The installed Debug copy is untouched." >&2
     exit 1
 fi
-IDENTITY="$SIGN_IDENTITY"
-echo "Signing debug build with: $SIGN_IDENTITY"
+IDENTITY="$SIGN_IDENTITY_SHA1"
+echo "Signing debug build with: $SIGN_IDENTITY_NAME ($SIGN_IDENTITY_SHA1)"
 # A failed signature stops here, before the installed Debug copy is stopped or replaced.
 if [ -d "$APP/Contents/Frameworks/Sparkle.framework" ]; then
     codesign --force --deep --sign "$IDENTITY" "$APP/Contents/Frameworks/Sparkle.framework" \
