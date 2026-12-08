@@ -45,6 +45,16 @@ if [[ ! "$COMMIT_DATE" =~ $commit_date_form ]]; then
     echo "error: commit date must be the commit's ISO 8601 timestamp (git log -1 --format=%cI), got '$COMMIT_DATE'." >&2
     exit 2
 fi
+# Round trip, because date -j rolls an impossible date (Feb 30) over instead of failing.
+if [[ "$(date -j -f '%Y-%m-%dT%H:%M:%S' "${COMMIT_DATE:0:19}" +%Y-%m-%dT%H:%M:%S 2>/dev/null)" != "${COMMIT_DATE:0:19}" ]]; then
+    echo "error: commit date '$COMMIT_DATE' is not a real calendar date and time." >&2
+    exit 2
+fi
+
+if [[ -z "${HOME:-}" ]]; then
+    echo "error: HOME must be set; the Debug app installs into HOME/Applications." >&2
+    exit 2
+fi
 
 # The install goes under $HOME, so an empty or relative HOME must not turn it into
 # /Applications or a path under the checkout, a . or .. component (/Users/..) could climb out
@@ -157,10 +167,13 @@ else
     IDENTITY="-"
     echo "Ad-hoc signing — macOS re-prompts for permissions each rebuild."
 fi
+# A failed signature stops here, before the installed Debug copy is stopped or replaced.
 if [ -d "$APP/Contents/Frameworks/Sparkle.framework" ]; then
-    codesign --force --deep --sign "$IDENTITY" "$APP/Contents/Frameworks/Sparkle.framework" 2>/dev/null || true
+    codesign --force --deep --sign "$IDENTITY" "$APP/Contents/Frameworks/Sparkle.framework" \
+      || { echo "error: codesign failed on Sparkle.framework; the installed Debug copy is untouched." >&2; exit 1; }
 fi
-codesign --force --deep --sign "$IDENTITY" "$APP" 2>/dev/null || true
+codesign --force --deep --sign "$IDENTITY" "$APP" \
+  || { echo "error: codesign failed on $APP; the installed Debug copy is untouched." >&2; exit 1; }
 
 echo "Assembled $APP (id ${DEBUG_ID})"
 
@@ -175,24 +188,45 @@ if [[ "$DEBUG_ID" != "com.dragonapp.clipmenu-2.debug" ]]; then
     echo "error: refusing to stop or replace a non-Debug bundle id: $DEBUG_ID" >&2
     exit 1
 fi
-INSTALL_DIR="$HOME/Applications"
+# Resolve HOME and the install folder to real paths before anything is stopped or deleted,
+# and refuse the system Applications folder (under either of its names), anywhere under it,
+# and anywhere inside an app bundle.
+REAL_HOME="$(cd "$HOME" && pwd -P)" \
+  || { echo "error: HOME ($HOME) is not a folder that can be entered." >&2; exit 2; }
+mkdir -p "$REAL_HOME/Applications"
+INSTALL_DIR="$(cd "$REAL_HOME/Applications" && pwd -P)"
+case "$INSTALL_DIR/" in
+    /Applications/*|/System/Volumes/Data/Applications/*|*.app/*)
+        echo "error: install folder $INSTALL_DIR is in the system Applications folder or an app bundle; refusing." >&2
+        exit 2 ;;
+esac
+if [[ "$INSTALL_DIR" -ef /Applications ]]; then
+    echo "error: HOME/Applications resolves to the system Applications folder; refusing to install there." >&2
+    exit 2
+fi
 INSTALLED="$INSTALL_DIR/${APP_NAME}.app"
 
 # Quit ONLY the running debug instance, found by its .debug bundle id (never the
 # installed release, whose id differs; both run an executable named ClipMenu, so a
 # process-name match would hit the release too). This also catches a Debug copy
-# launched from an older install or build folder.
-for ASN in $(lsappinfo find bundleid="$DEBUG_ID" | grep -oE 'ASN:0x[0-9a-f]+-0x[0-9a-f]+-' || true); do
-    PID="$(lsappinfo info -only pid "$ASN" | grep -oE 'pid"? ?= ?[0-9]+' | grep -oE '[0-9]+$' || true)"
-    [ -n "$PID" ] && kill "$PID" 2>/dev/null || true
-done
-sleep 1
-
-mkdir -p "$INSTALL_DIR"
-if [[ "$INSTALL_DIR" -ef /Applications ]]; then
-    echo "error: HOME/Applications resolves to the system Applications folder; refusing to install there." >&2
-    exit 2
+# launched from an older install or build folder. SIGTERM, wait up to 10 s, then SIGKILL.
+debug_pids() {
+    local asn
+    for asn in $(lsappinfo find bundleid="$DEBUG_ID" | grep -oE 'ASN:0x[0-9a-f]+-0x[0-9a-f]+-' || true); do
+        lsappinfo info -only pid "$asn" | grep -oE 'pid"? ?= ?[0-9]+' | grep -oE '[0-9]+$' || true
+    done
+}
+PIDS="$(debug_pids)"
+if [[ -n "$PIDS" ]]; then
+    kill $PIDS 2>/dev/null || true
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        [[ -z "$(debug_pids)" ]] && break
+        sleep 0.5
+    done
+    PIDS="$(debug_pids)"
+    [[ -z "$PIDS" ]] || kill -9 $PIDS 2>/dev/null || true
 fi
+
 rm -rf "$INSTALLED"
 ditto "$APP" "$INSTALLED"
 echo "Installed $INSTALLED"
