@@ -311,8 +311,8 @@
 "Finder's Get Info panel now shows ClipMenu's copyright, the same line the About pane shows." = "访达的“显示简介”现在会显示 ClipMenu 的版权声明，与关于面板中的一行相同。";
 
 /* What's New (2.21.1) */
-"app.whatsNew.summary" = "可以在设置中添加动作了。";
-"app.whatsNew.fixed1" = "在“设置 > 动作”中，点按左侧面板中的动作或文件夹现在会将其选中，因此可以用 → 按钮添加 Reverse 脚本等动作。";
+"app.whatsNew.summary" = "维护更新。";
+"app.whatsNew.changed1" = "为较新版本的 Swift 更新了设置窗口的代码。ClipMenu 的使用方式与之前相同。";
 
 "All settings, including language and shortcuts" = "所有设置，包括语言和快捷键";
 "Snippets and folders" = "片段和文件夹";

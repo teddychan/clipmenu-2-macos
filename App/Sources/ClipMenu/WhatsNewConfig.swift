@@ -9,11 +9,11 @@ enum WhatsNewConfig {
         WhatsNewContent(
             // Version omitted on purpose: it defaults to CFBundleShortVersionString
             // and the kit adds the "v". The pane tracks the current build's notes.
-            date: "2026-12-05",
+            date: "2026-12-09",
             summary: L("app.whatsNew.summary"),
             sections: [
-                ChangeSection(kind: .fixed, entries: [
-                    L("app.whatsNew.fixed1"),
+                ChangeSection(kind: .changed, entries: [
+                    L("app.whatsNew.changed1"),
                 ]),
             ]
         )
