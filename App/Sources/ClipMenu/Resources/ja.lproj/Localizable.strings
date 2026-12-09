@@ -311,8 +311,8 @@
 "Finder's Get Info panel now shows ClipMenu's copyright, the same line the About pane shows." = "Finder の「情報を見る」に、「情報」パネルと同じ ClipMenu の著作権表示が表示されるようになりました。";
 
 /* What's New (2.21.1) */
-"app.whatsNew.summary" = "設定でアクションを追加できるようになりました。";
-"app.whatsNew.fixed1" = "設定 > アクションで、左側のパネルのアクションやフォルダをクリックすると選択されるようになり、→ ボタンで Reverse スクリプトなどのアクションを追加できます。";
+"app.whatsNew.summary" = "メンテナンスアップデート。";
+"app.whatsNew.changed1" = "新しいバージョンの Swift に合わせて設定ウインドウのコードを更新しました。ClipMenu の動作は変わりません。";
 
 "All settings, including language and shortcuts" = "言語とショートカットを含むすべての設定";
 "Snippets and folders" = "スニペットとフォルダ";
