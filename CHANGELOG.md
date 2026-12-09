@@ -4,6 +4,11 @@ Changes in each version of ClipMenu. Each entry is also that version's tag messa
 of its GitHub Release. The in-app What's New pane shows a separate, translated text from
 `App/Sources/ClipMenu/WhatsNewConfig.swift`.
 
+## 2.24.4 (2026-12-09)
+
+A maintenance release. ClipMenu 2 works the same as before. The Settings window code now builds
+without a concurrency warning under Swift 6.4.
+
 ## 2.24.3 (2026-12-05)
 
 In Settings > Action, clicking an action or folder in the left pane now selects it, so you can add
