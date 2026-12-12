@@ -78,6 +78,32 @@ if [[ -L "$HOME/Applications" ]]; then
     exit 2
 fi
 
+# Always sign with the shared, stable self-signed "ClipMenu Dev" identity, never ad-hoc.
+# macOS keys the Accessibility grant on the bundle id plus the designated requirement;
+# with this certificate the requirement is the same every build, so the grant survives
+# rebuilds and reinstalls. An ad-hoc signature changes it every build, so a missing
+# identity stops the script here, before anything is built or assembled, instead of
+# quietly costing the grant or leaving an ad-hoc copy of this bundle id in .build.
+#
+# The identity is pinned by its certificate's SHA-1 fingerprint, not its name: the
+# requirement names that exact certificate ("certificate leaf = H\"…\""), so a second
+# certificate also called "ClipMenu Dev", or a keychain identity preference, would sign
+# with a different requirement and drop the grant just the same. Pinned, an expired or
+# duplicate same-name certificate does not matter. The self-signed certificate is not
+# trusted by the system, so look it up without -v (valid only), which would hide it.
+SIGN_IDENTITY_NAME="ClipMenu Dev"
+SIGN_IDENTITY_SHA1="975B9679A2F7EB512FE55179AEDC160C2008BA8D"
+if ! identities=$(security find-identity -p codesigning 2>/dev/null) \
+  || ! grep -qE "^ *[0-9]+\) ${SIGN_IDENTITY_SHA1} \"${SIGN_IDENTITY_NAME}\"" <<<"$identities"; then
+    echo "error: the shared \"$SIGN_IDENTITY_NAME\" code-signing identity (SHA-1 $SIGN_IDENTITY_SHA1)" >&2
+    echo "       is not in the keychain. The Debug build is never ad-hoc signed, nor signed with" >&2
+    echo "       any other certificate: either would reset its Accessibility grant. Import the" >&2
+    echo "       existing shared ClipMenu Dev identity (the one Ice 2 Debug uses; do not make a new" >&2
+    echo "       one) and run again. Nothing was built and the installed Debug copy is untouched." >&2
+    exit 1
+fi
+IDENTITY="$SIGN_IDENTITY_SHA1"
+
 # Compile the SAME product the release ships: CLIPMENU_SPARKLE=1 links
 # DragonKitUpdates and defines SPARKLE, so the debug build exercises the direct /
 # Developer ID code path (Updates pane, About's Sparkle attribution) rather than
@@ -92,6 +118,11 @@ APP_NAME="ClipMenu 2 Debug"
 DEBUG_ID="com.dragonapp.clipmenu-2.debug"
 APP=".build/${APP_NAME}.app"
 
+# Until it is signed with ClipMenu Dev below, the staged bundle is an ad-hoc copy of the
+# Debug bundle id (the linker signs the binary ad-hoc). Any exit before then removes it, so
+# a failed run never leaves one in .build for LaunchServices to remember.
+SIGNED=0
+trap '[[ "$SIGNED" == 1 ]] || rm -rf "$APP"' EXIT
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_PATH/ClipMenu" "$APP/Contents/MacOS/ClipMenu"
@@ -157,30 +188,6 @@ if [ -d "$BIN_PATH/Sparkle.framework" ]; then
     chmod -R u+w "$APP/Contents/Frameworks/Sparkle.framework"
 fi
 
-# Always sign with the shared, stable self-signed "ClipMenu Dev" identity, never ad-hoc.
-# macOS keys the Accessibility grant on the bundle id plus the designated requirement;
-# with this certificate the requirement is the same every build, so the grant survives
-# rebuilds and reinstalls. An ad-hoc signature changes it every build, so a missing
-# identity stops the build here instead of quietly costing the grant.
-#
-# The identity is pinned by its certificate's SHA-1 fingerprint, not its name: the
-# requirement names that exact certificate ("certificate leaf = H\"…\""), so a second
-# certificate also called "ClipMenu Dev", or a keychain identity preference, would sign
-# with a different requirement and drop the grant just the same. Pinned, an expired or
-# duplicate same-name certificate does not matter. The self-signed certificate is not
-# trusted by the system, so look it up without -v (valid only), which would hide it.
-SIGN_IDENTITY_NAME="ClipMenu Dev"
-SIGN_IDENTITY_SHA1="975B9679A2F7EB512FE55179AEDC160C2008BA8D"
-if ! identities=$(security find-identity -p codesigning 2>/dev/null) \
-  || ! grep -qE "^ *[0-9]+\) ${SIGN_IDENTITY_SHA1} \"${SIGN_IDENTITY_NAME}\"" <<<"$identities"; then
-    echo "error: the shared \"$SIGN_IDENTITY_NAME\" code-signing identity (SHA-1 $SIGN_IDENTITY_SHA1)" >&2
-    echo "       is not in the keychain. The Debug build is never ad-hoc signed, nor signed with" >&2
-    echo "       any other certificate: either would reset its Accessibility grant. Import the" >&2
-    echo "       existing shared ClipMenu Dev identity (the one Ice 2 Debug uses; do not make a new" >&2
-    echo "       one) and run again. The installed Debug copy is untouched." >&2
-    exit 1
-fi
-IDENTITY="$SIGN_IDENTITY_SHA1"
 echo "Signing debug build with: $SIGN_IDENTITY_NAME ($SIGN_IDENTITY_SHA1)"
 # A failed signature stops here, before the installed Debug copy is stopped or replaced.
 if [ -d "$APP/Contents/Frameworks/Sparkle.framework" ]; then
@@ -189,6 +196,7 @@ if [ -d "$APP/Contents/Frameworks/Sparkle.framework" ]; then
 fi
 codesign --force --deep --sign "$IDENTITY" "$APP" \
   || { echo "error: codesign failed on $APP; the installed Debug copy is untouched." >&2; exit 1; }
+SIGNED=1
 
 echo "Assembled $APP (id ${DEBUG_ID})"
 
