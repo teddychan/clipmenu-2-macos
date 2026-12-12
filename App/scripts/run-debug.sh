@@ -116,14 +116,19 @@ BIN_PATH="$(swift build -c debug --arch arm64 --show-bin-path)"
 
 APP_NAME="ClipMenu 2 Debug"
 DEBUG_ID="com.dragonapp.clipmenu-2.debug"
-APP=".build/${APP_NAME}.app"
 
 # Until it is signed with ClipMenu Dev below, the staged bundle is an ad-hoc copy of the
-# Debug bundle id (the linker signs the binary ad-hoc). Any exit before then removes it, so
-# a failed run never leaves one in .build for LaunchServices to remember.
-SIGNED=0
-trap '[[ "$SIGNED" == 1 ]] || rm -rf "$APP"' EXIT
-rm -rf "$APP"
+# Debug bundle id (the linker signs the binary ad-hoc), and LaunchServices remembers any
+# .app it sees. So each run stages in a folder of its own (a second run in this checkout
+# can't swap the bundle this one installs), under a name without the .app extension, and
+# gets the .app name only once it is signed. A run that fails, or is killed outright,
+# leaves no ad-hoc .app behind; the EXIT trap removes the staging folder either way.
+# The fixed .build/ClipMenu 2 Debug.app of earlier versions of this script is removed.
+rm -rf ".build/ClipMenu 2 Debug.app"
+mkdir -p .build
+STAGE="$(mktemp -d .build/run-debug.XXXXXX)"
+trap 'rm -rf "$STAGE"' EXIT
+APP="$STAGE/${APP_NAME}.app.partial"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_PATH/ClipMenu" "$APP/Contents/MacOS/ClipMenu"
 cp Info.plist "$APP/Contents/Info.plist"
@@ -196,9 +201,8 @@ if [ -d "$APP/Contents/Frameworks/Sparkle.framework" ]; then
 fi
 codesign --force --deep --sign "$IDENTITY" "$APP" \
   || { echo "error: codesign failed on $APP; the installed Debug copy is untouched." >&2; exit 1; }
-SIGNED=1
 
-echo "Assembled $APP (id ${DEBUG_ID})"
+echo "Assembled and signed $APP (id ${DEBUG_ID})"
 
 # Install into the user's own ~/Applications, which needs no admin rights, apart from the
 # release copy in /Applications, replacing the previous Debug copy outright. The rm -rf
