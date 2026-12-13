@@ -64,6 +64,31 @@ struct GeneralPreferencesPaneTests {
         PreferenceKeys.showStatusItem,
     ]
 
+    @Test func pendingLoginStaysOnAndOnlyUserTogglesWrite() throws {
+        try withPreservedDefaults([PreferenceKeys.loginItem]) {
+            UserDefaults.standard.set(true, forKey: PreferenceKeys.loginItem)
+            var writes: [Bool] = []
+            let view = GeneralPreferencesView(loginStatus: { .requiresApproval },
+                                              setLoginEnabled: { writes.append($0) })
+            view.syncLoginItem()
+            let toggle = try view.inspect().find(ViewType.Toggle.self,
+                containing: L("Launch on Login"))
+            let pending = try toggle.isOn()
+            #expect(pending)
+            #expect(writes.isEmpty)
+
+            try toggle.tap()
+            #expect(writes == [false])
+            view.syncLoginItem()
+            let restored = try toggle.isOn()
+            #expect(restored)
+            #expect(writes == [false])
+            try toggle.tap()
+            try toggle.tap()
+            #expect(writes == [false, false, true])
+        }
+    }
+
     @Test func ownedTogglesAndPickerReflectStoredValues() throws {
         try withPreservedDefaults(Self.ownedKeys) {
             let d = UserDefaults.standard
@@ -72,7 +97,7 @@ struct GeneralPreferencesPaneTests {
             d.set(0, forKey: PreferenceKeys.showStatusItem)
 
             let view = GeneralPreferencesView()
-            // .onAppear (which would overwrite loginItem with LoginItem.isEnabled)
+            // .onAppear (which would reconcile loginItem with macOS)
             // does not fire under plain inspection, so the seeded value survives.
             let login = try view.inspect().find(ViewType.Toggle.self,
                 containing: L("Launch on Login")).isOn()

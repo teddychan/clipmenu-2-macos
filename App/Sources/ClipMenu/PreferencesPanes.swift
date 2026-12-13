@@ -28,6 +28,22 @@ private extension Binding where Value == Int {
 // MARK: - General pane
 
 struct GeneralPreferencesView: View {
+    var loginStatus: () -> LoginItem.Status = { LoginItem.status }
+    var setLoginEnabled: (Bool) -> Void = LoginItem.setEnabled
+
+    // A pending request stays on until the user explicitly withdraws it.
+    func syncLoginItem() {
+        let status = loginStatus()
+        loginItem = status == .enabled || status == .requiresApproval
+    }
+
+    private var loginToggle: Binding<Bool> {
+        Binding(get: { loginItem }, set: { enabled in
+            loginItem = enabled
+            setLoginEnabled(enabled)
+        })
+    }
+
     @AppStorage(PreferenceKeys.loginItem) private var loginItem = false
     @AppStorage(PreferenceKeys.inputPasteCommand) private var inputPasteCommand = true
     @AppStorage(PreferenceKeys.reorderClipsAfterPasting) private var reorderAfterPasting = true
@@ -56,7 +72,7 @@ struct GeneralPreferencesView: View {
                 LanguagePicker()
             }
             DragonSection {
-                Toggle(L("Launch on Login"), isOn: $loginItem)
+                Toggle(L("Launch on Login"), isOn: loginToggle)
                 // No update rows here: the Sparkle build has a dedicated Updates
                 // pane (DragonKitUpdates); the Mac App Store build has neither.
                 if DistributionChannel.current == .appStore {
@@ -120,10 +136,9 @@ struct GeneralPreferencesView: View {
             }
         }
         .onAppear {
-            loginItem = LoginItem.isEnabled   // reconcile with actual state
+            syncLoginItem()
             $maxHistorySize.heal(into: PreferenceRanges.maxHistorySize)
         }
-        .onChange(of: loginItem) { _, newValue in LoginItem.setEnabled(newValue) }
         .onChange(of: maxHistorySize) { oldValue, newValue in
             // Lowering the cap is destructive, so apply it now and say so, rather
             // than letting the menu hide the extra clips while they sit in the
