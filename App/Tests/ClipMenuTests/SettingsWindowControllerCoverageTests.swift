@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import DragonKit
 @testable import ClipMenu
 
 // Characterization tests for SettingsWindowController's headlessly-reachable
@@ -14,6 +15,24 @@ import Foundation
 @MainActor
 @Suite(.serialized)
 struct SettingsWindowControllerCoverageTests {
+
+    @Test func sidebarIncludesTheSharedBackupPaneAndChannelSpecificPanesInOrder() {
+        var expected = ["general", "menu", "type", "action", "shortcuts"]
+        if DistributionChannel.current == .direct { expected.append("permissions") }
+        expected += ["backup", "whatsnew"]
+        if UpdaterUI.isSupported { expected.append("updates") }
+        expected += ["about", "uninstall"]
+        let panes = SettingsWindowController.shared.settingsPanes
+        #expect(panes.map(\.id) == expected)
+        let titles = expected.map { id in
+            switch id {
+            case "general", "menu", "type", "action", "shortcuts": id.capitalized
+            case "whatsnew": "DragonKit.pane.whatsNew"
+            default: "DragonKit.pane." + id
+            }
+        }
+        #expect(panes.map(\.title) == titles)
+    }
 
     @Test func sharedIsAStableSingleton() {
         #expect(SettingsWindowController.shared === SettingsWindowController.shared)

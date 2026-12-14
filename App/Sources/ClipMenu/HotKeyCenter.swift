@@ -26,14 +26,16 @@ final class HotKeyCenter {
         }
     }
 
-    private var handlers: [UInt32: () -> Void] = [:]
+    private var handlers: [UInt32: () -> Void]
     private var refs: [UInt32: EventHotKeyRef] = [:]
     private var nextID: UInt32 = 1
     private var eventHandler: EventHandlerRef?
 
     private static let signature: OSType = 0x434C_4950 // 'CLIP'
 
-    private init() {}
+    init(handlers: [UInt32: () -> Void] = [:]) {
+        self.handlers = handlers
+    }
 
     /// Register a global hot-key. Returns an opaque id for later unregistering,
     /// or nil when RegisterEventHotKey refused the combo — callers must not
@@ -79,7 +81,7 @@ final class HotKeyCenter {
         handlers.removeAll()
     }
 
-    fileprivate func handle(id: UInt32) {
+    func handle(id: UInt32) {
         handlers[id]?()
     }
 

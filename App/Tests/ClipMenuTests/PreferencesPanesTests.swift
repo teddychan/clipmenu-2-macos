@@ -81,6 +81,34 @@ struct GeneralPreferencesPaneTests {
     }
     #endif
 
+    @Test func loginTogglesAndSaveHistoryPersistAcrossReopening() throws {
+        try withPreservedDefaults(Self.ownedKeys + [PreferenceKeys.inputPasteCommand]) {
+            var writes: [Bool] = []
+            let view = GeneralPreferencesView(loginStatus: { .notRegistered },
+                                              setLoginEnabled: { writes.append($0) })
+            view.syncLoginItem()
+            let login = try view.inspect().find(ViewType.Toggle.self, containing: L("Launch on Login"))
+            for expected in [true, false, true] {
+                try login.tap()
+                #expect(UserDefaults.standard.bool(forKey: PreferenceKeys.loginItem) == expected)
+            }
+            #expect(writes == [true, false, true])
+            for (key, label) in [
+                (PreferenceKeys.saveHistoryOnQuit, L("Save clipboard history on quit")),
+                (PreferenceKeys.inputPasteCommand, L("Input \"⌘ + V\" after menu item selection"))
+            ] {
+                UserDefaults.standard.removeObject(forKey: key)
+                for expected in [false, true] {
+                    let toggle = try GeneralPreferencesView().inspect().find(ViewType.Toggle.self, containing: label)
+                    let before = try toggle.isOn()
+                    #expect(before != expected)
+                    try toggle.tap()
+                    #expect(UserDefaults.standard.object(forKey: key) as? Bool == expected)
+                }
+            }
+        }
+    }
+
     @Test func pendingLoginStaysOnAndOnlyUserTogglesWrite() throws {
         try withPreservedDefaults([PreferenceKeys.loginItem]) {
             UserDefaults.standard.set(true, forKey: PreferenceKeys.loginItem)

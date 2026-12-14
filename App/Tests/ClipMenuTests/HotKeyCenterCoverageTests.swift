@@ -5,11 +5,8 @@ import Carbon.HIToolbox
 
 // Characterization tests for HotKeyCenter's pure/config surface: the Combo value
 // type, the legacy default combos, and the stored-shortcut parse path. The
-// Carbon RegisterEventHotKey path and its C event callback (kEventHotKeyPressed →
-// handle(id:)) cannot be exercised deterministically headlessly — no real global
-// keystroke is delivered in the test process — so we only assert that
-// register/unregister/unregisterAll run without side effects (nothing fires), and
-// document the callback dispatch itself as uncoverable.
+// Carbon event delivery needs a live shortcut. ReleaseInteractionTests calls
+// handle(id:) directly with isolated handlers.
 @Suite @MainActor
 struct HotKeyCenterCoverageTests {
 

@@ -79,7 +79,7 @@ final class SettingsWindowController: NSObject {
 
     /// The pane list, rebuilt whenever the language changes (so injected content
     /// like About / What's New re-localizes). Order = sidebar order.
-    private var settingsPanes: [AnySettingsPane] {
+    var settingsPanes: [AnySettingsPane] {
         var panes: [AnySettingsPane] = [
             AnySettingsPane(GeneralPane()),
             AnySettingsPane(MenuPane()),

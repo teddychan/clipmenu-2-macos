@@ -272,11 +272,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // latest settings always travel with the synced folder. Snippet versions are
         // captured by the launch-time daily check and the manual "Back Up Now" button
         // (a snippet snapshot is async and can't run during synchronous termination).
-        if BackupFolder.automaticBackupEnabled(), let backupFolder = BackupFolder.resolvedURL() {
-            let scoped = backupFolder.startAccessingSecurityScopedResource()
-            SettingsSidecar.write(from: .standard, to: backupFolder.appending(path: SettingsSidecar.fileName))
-            if scoped { backupFolder.stopAccessingSecurityScopedResource() }
-        }
+        SettingsSidecar.writeOnQuit(from: .standard)
         Task { await pasteboardMonitor.stop() }
 
         // Save-on-quit (AppController.m:351-373): SwiftData persists clips

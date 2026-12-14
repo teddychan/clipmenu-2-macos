@@ -309,12 +309,17 @@ struct SnippetEditorView: View {
     // MARK: Folder CRUD
 
     private func addFolder() {
-        let folder = Folder(title: L("untitled folder"),
-                            index: ManualReorder.nextIndex(in: folders, index: \.index))
-        context.insert(folder)
+        let folder = Self.insertFolder(in: context, alongside: folders)
         save()
         selectedFolderID = folder.persistentModelID
         editingFolderID = folder.persistentModelID   // rename immediately
+    }
+
+    static func insertFolder(in context: ModelContext, alongside folders: [Folder]) -> Folder {
+        let folder = Folder(title: L("untitled folder"),
+                            index: ManualReorder.nextIndex(in: folders, index: \.index))
+        context.insert(folder)
+        return folder
     }
 
     private func deleteFolder() {
@@ -331,12 +336,17 @@ struct SnippetEditorView: View {
 
     private func addSnippet() {
         guard let folder = selectedFolder else { return }
+        let snippet = Self.insertSnippet(in: context, folder: folder)
+        save()
+        selectedSnippetID = snippet.persistentModelID
+    }
+
+    static func insertSnippet(in context: ModelContext, folder: Folder) -> Snippet {
         let snippet = Snippet(title: L("untitled snippet"),
                               index: ManualReorder.nextIndex(in: folder.snippets ?? [], index: \.index),
                               folder: folder)
         context.insert(snippet)
-        save()
-        selectedSnippetID = snippet.persistentModelID
+        return snippet
     }
 
     private func deleteSnippet() {

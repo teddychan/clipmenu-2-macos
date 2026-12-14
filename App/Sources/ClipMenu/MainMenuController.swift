@@ -41,6 +41,14 @@ final class MainMenuController: NSObject, NSMenuDelegate {
     /// the AppKit menu layer act on the same registration state.
     static let shared = MainMenuController()
 
+    private let suppliedContext: ModelContext?
+    private var context: ModelContext { suppliedContext ?? AppStore.container.mainContext }
+
+    init(context: ModelContext? = nil) {
+        suppliedContext = context
+        super.init()
+    }
+
     /// The three menu hot-keys: legacy identifiers + default combos
     /// (AppController.m:81/85/89; CMUtilities.m:174-205 maps identifier→selector).
     enum MenuHotKey: String, CaseIterable {
@@ -466,7 +474,7 @@ final class MainMenuController: NSObject, NSMenuDelegate {
     /// folder/snippet counts are small, so this stays cheap per menu open.
     private func fetchFolders() -> [Folder] {
         let descriptor = FetchDescriptor<Folder>(sortBy: [SortDescriptor(\.index, order: .forward)])
-        return (try? AppStore.container.mainContext.fetch(descriptor)) ?? []
+        return (try? context.fetch(descriptor)) ?? []
     }
 
     /// Snippet placement for the Main menu (default Below — AppController.m:188).
@@ -706,7 +714,7 @@ final class MainMenuController: NSObject, NSMenuDelegate {
         if !query.isEmpty {
             descriptor.predicate = ClipStore.searchPredicate(query)
         }
-        return (try? AppStore.container.mainContext.fetch(descriptor)) ?? []
+        return (try? context.fetch(descriptor)) ?? []
     }
 
     /// Menu title for a clip: trimmed first line, or a type placeholder
@@ -822,7 +830,6 @@ final class MainMenuController: NSObject, NSMenuDelegate {
     /// Delete every clip (ClipsController clearAll). Run on the main context; a
     /// clear is an infrequent, explicit user action.
     private func clearAllClips() {
-        let context = AppStore.container.mainContext
         guard let all = try? context.fetch(FetchDescriptor<ClipRecord>()) else { return }
         for clip in all { context.delete(clip) }
         try? context.save()
@@ -833,7 +840,7 @@ final class MainMenuController: NSObject, NSMenuDelegate {
 
     /// Cheap count of stored clips (SQL COUNT), for the Clear History enabled state.
     private func clipCount() -> Int {
-        (try? AppStore.container.mainContext.fetchCount(FetchDescriptor<ClipRecord>())) ?? 0
+        (try? context.fetchCount(FetchDescriptor<ClipRecord>())) ?? 0
     }
 
     @objc private func editSnippets(_ sender: Any?) {
@@ -846,12 +853,11 @@ final class MainMenuController: NSObject, NSMenuDelegate {
         // While the menu was open, a background capture can have trimmed this
         // row from the ClipStore actor's context. Re-resolve against the store
         // so we never fault (or paste from) a deleted model.
-        guard let clip = Self.liveClip(matching: stale, in: AppStore.container.mainContext) else { return }
+        guard let clip = Self.liveClip(matching: stale, in: context) else { return }
         // Control/right-click → Actions menu (default behavior); else copy+paste
         // (AppController.m:493-506, _applyActionToTarget 669-703).
         if applyActionIfModified(clip: clip, snippet: nil) { return }
-        Paster.copy(clip)
-        Paster.paste()
+        Paster.paste(clip)
     }
 
     /// Re-fetch a menu item's clip by persistent ID; nil when the row no longer

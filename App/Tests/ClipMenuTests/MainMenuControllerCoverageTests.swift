@@ -13,20 +13,24 @@ import DragonKit
 // on the resulting NSMenu trees. Assertions avoid depending on the user's real
 // clip/snippet store or localized titles wherever possible:
 //   - clip rows are fed through the History search field, filtered by a per-test
-//     random marker, so only this test's seeded clips surface regardless of what
-//     else is already in the shared AppStore.container;
+//     random marker, in a fresh in-memory store;
 //   - command items are matched by ObjC selector, not by (localizable) title —
 //     except DragonAppMenu's closure-backed App-menu items, which carry no
 //     per-command selector and are matched by their DragonKit title instead.
 //
 // Serialized + UserDefaults save/restore because the build methods snapshot
-// preferences from UserDefaults.standard and read the process-wide
-// AppStore.container. Seeded rows are always removed in a defer. What can't be
+// preferences from UserDefaults.standard. What can't be
 // driven deterministically headlessly (live paste, Carbon hot-key registration,
 // image/PDF placeholder rows that carry no searchable text) is documented in the
 // PR's COVERAGE NOTES rather than tested flakily.
 @Suite(.serialized) @MainActor
 struct MainMenuControllerCoverageTests {
+    private let container: ModelContainer
+
+    init() throws {
+        container = try ModelContainer(for: Folder.self, Snippet.self, ClipRecord.self, ClipImage.self,
+                                       configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+    }
 
     // MARK: - Helpers
 
@@ -51,10 +55,10 @@ struct MainMenuControllerCoverageTests {
     /// short so it doesn't dominate a truncated menu title.
     private func marker() -> String { "Zq\(UInt32.random(in: 100_000 ... 999_999))" }
 
-    /// Seed `values` as String clips into the shared history store, oldest first.
+    /// Seed `values` as String clips into the test store, oldest first.
     /// Returns the inserted records (seed order) and a cleanup closure.
     private func seedClips(_ values: [String]) -> ([ClipRecord], () -> Void) {
-        let ctx = AppStore.container.mainContext
+        let ctx = container.mainContext
         let base = Date(timeIntervalSince1970: 2_000_000)
         var seeded: [ClipRecord] = []
         for (i, value) in values.enumerated() {
@@ -69,10 +73,10 @@ struct MainMenuControllerCoverageTests {
         return (seeded, { for clip in seeded { ctx.delete(clip) }; try? ctx.save() })
     }
 
-    /// Seed one folder + its snippets into the shared snippet store. Returns the
+    /// Seed one folder + its snippets into the test store. Returns the
     /// folder, its snippets, and a cleanup closure (deleting the folder cascades).
     private func seedFolder(title: String, snippets: [(String, String)]) -> (Folder, [Snippet], () -> Void) {
-        let ctx = AppStore.container.mainContext
+        let ctx = container.mainContext
         let folder = Folder(title: title, index: Int.random(in: 1_000 ... 9_000_000))
         ctx.insert(folder)
         var made: [Snippet] = []
@@ -130,7 +134,7 @@ struct MainMenuControllerCoverageTests {
         defer { restore() }
         UserDefaults.standard.removeObject(forKey: PreferenceKeys.hotKeys)
 
-        let c = MainMenuController()
+        let c = MainMenuController(context: container.mainContext)
         for hotKey in MainMenuController.MenuHotKey.allCases {
             #expect(c.currentCombo(for: hotKey) == hotKey.defaultCombo)
         }
@@ -143,7 +147,7 @@ struct MainMenuControllerCoverageTests {
             ["SnippetsMenu": ["keyCode": 40, "modifiers": 4096]],
             forKey: PreferenceKeys.hotKeys)
 
-        let c = MainMenuController()
+        let c = MainMenuController(context: container.mainContext)
         #expect(c.currentCombo(for: .snippets) == HotKeyCenter.Combo(keyCode: 40, modifiers: 4096))
         // The unset ones still fall back to their defaults.
         #expect(c.currentCombo(for: .main) == MainMenuController.MenuHotKey.main.defaultCombo)
@@ -154,7 +158,7 @@ struct MainMenuControllerCoverageTests {
         defer { restore() }
         UserDefaults.standard.removeObject(forKey: PreferenceKeys.hotKeys)
 
-        let c = MainMenuController()
+        let c = MainMenuController(context: container.mainContext)
         // Rebinding History to Main's (default) combo must be rejected before any
         // Carbon registration happens.
         let outcome = c.rebind(.history, to: c.currentCombo(for: .main))
@@ -164,7 +168,7 @@ struct MainMenuControllerCoverageTests {
     // MARK: - Menu skeleton (robust to store contents)
 
     @Test func historyMenuStartsWithSearchFieldThenSeparator() {
-        let c = MainMenuController()
+        let c = MainMenuController(context: container.mainContext)
         let menu = c.buildHistoryMenu()
         #expect(menu.title == "HistoryMenu")
         #expect(menu.delegate === c)
@@ -175,7 +179,7 @@ struct MainMenuControllerCoverageTests {
     }
 
     @Test func snippetsMenuHasNoCommandItems() {
-        let c = MainMenuController()
+        let c = MainMenuController(context: container.mainContext)
         let menu = c.buildSnippetsMenu()
         #expect(menu.title == "SnippetsMenu")
         #expect(menu.delegate === c)
@@ -185,8 +189,29 @@ struct MainMenuControllerCoverageTests {
         #expect(!actions.contains(Selector(("clearHistory:"))))
     }
 
+    @Test func reopeningMainMenuRefreshesHistoryAndClearCommand() throws {
+        let restore = snapshotDefaults([PreferenceKeys.numberOfItemsPlaceInline,
+                                        PreferenceKeys.numberOfItemsPlaceInsideFolder,
+                                        PreferenceKeys.menuItemsAreMarkedWithNumbers,
+                                        PreferenceKeys.addClearHistoryMenuItem])
+        defer { restore() }
+        UserDefaults.standard.set(0, forKey: PreferenceKeys.numberOfItemsPlaceInline)
+        UserDefaults.standard.set(10, forKey: PreferenceKeys.numberOfItemsPlaceInsideFolder)
+        UserDefaults.standard.set(true, forKey: PreferenceKeys.menuItemsAreMarkedWithNumbers)
+        UserDefaults.standard.set(true, forKey: PreferenceKeys.addClearHistoryMenuItem)
+        let controller = MainMenuController(context: container.mainContext)
+        let menu = controller.buildMainMenu()
+        #expect(menu.item(withTitle: L("Clear History"))?.isEnabled == false)
+        let (_, cleanup) = seedClips(["A", "B", "C"])
+        defer { cleanup() }
+        controller.menuNeedsUpdate(menu)
+        #expect(menu.item(withTitle: L("Clear History"))?.isEnabled == true)
+        let folder = try #require(menu.item(withTitle: "1 - 3")?.submenu)
+        #expect(folder.items.map(\.title) == ["1. C", "2. B", "3. A"])
+    }
+
     @Test func mainMenuContainsStandardCommandItems() {
-        let c = MainMenuController()
+        let c = MainMenuController(context: container.mainContext)
         let menu = c.buildMainMenu()
         #expect(menu.title == "ClipMenu")
         let items = allItems(menu)
@@ -232,7 +257,7 @@ struct MainMenuControllerCoverageTests {
         let (_, _, cleanup) = seedFolder(title: "Zq\(UInt32.random(in: 0 ... .max))", snippets: [("a", "A")])
         defer { cleanup() }
 
-        let c = MainMenuController()
+        let c = MainMenuController(context: container.mainContext)
         let menu = c.buildMainMenu()
         let titles = allItems(menu).map(\.title)
         #expect(!titles.contains(L("Snippets")))
@@ -255,7 +280,7 @@ struct MainMenuControllerCoverageTests {
             title: title, snippets: [("Alpha", "alpha body"), ("Bravo", "bravo body")])
         defer { cleanup() }
 
-        let c = MainMenuController()
+        let c = MainMenuController(context: container.mainContext)
         let menu = c.buildSnippetsMenu()
 
         // Grouped mode: a single wrapper item whose submenu holds every folder.
@@ -288,7 +313,7 @@ struct MainMenuControllerCoverageTests {
         let (_, _, cleanup) = seedFolder(title: title, snippets: [("One", "1")])
         defer { cleanup() }
 
-        let c = MainMenuController()
+        let c = MainMenuController(context: container.mainContext)
         let menu = c.buildSnippetsMenu()
         // Flattened: the folder is a top-level submenu (not nested under a wrapper).
         let folderItem = try #require(menu.items.first { $0.title == title })
@@ -317,7 +342,7 @@ struct MainMenuControllerCoverageTests {
         let (seeded, cleanup) = seedClips(["\(m)Alpha", "\(m)Bravo", "\(m)Charlie"])
         defer { cleanup() }
 
-        let c = MainMenuController()
+        let c = MainMenuController(context: container.mainContext)
         let menu = try historyMenu(driving: m, on: c)
 
         // Newest-first: Charlie (seeded last) is row 1.
@@ -348,7 +373,7 @@ struct MainMenuControllerCoverageTests {
         let (_, cleanup) = seedClips(["\(m)Hello"])
         defer { cleanup() }
 
-        let c = MainMenuController()
+        let c = MainMenuController(context: container.mainContext)
         let menu = try historyMenu(driving: m, on: c)
         let clipItem = try #require(allItems(menu).first { $0.action == Selector(("selectClip:")) })
         #expect(clipItem.title == "\(m)Hello")     // no "1. " prefix
@@ -369,7 +394,7 @@ struct MainMenuControllerCoverageTests {
         // First line only (drop everything after the newline).
         let (_, cleanupA) = seedClips(["\(m)FirstLine\nSecondLine"])
         defer { cleanupA() }
-        let cA = MainMenuController()
+        let cA = MainMenuController(context: container.mainContext)
         let menuA = try historyMenu(driving: m, on: cA)
         let firstLineItem = try #require(allItems(menuA).first { $0.action == Selector(("selectClip:")) })
         #expect(firstLineItem.title == "\(m)FirstLine")
@@ -379,7 +404,7 @@ struct MainMenuControllerCoverageTests {
         let m2 = marker()
         let (_, cleanupB) = seedClips(["\(m2)0123456789012345678901234567890"])
         defer { cleanupB() }
-        let cB = MainMenuController()
+        let cB = MainMenuController(context: container.mainContext)
         let menuB = try historyMenu(driving: m2, on: cB)
         let longItem = try #require(allItems(menuB).first { $0.action == Selector(("selectClip:")) })
         #expect(longItem.title.count == 20)
@@ -404,7 +429,7 @@ struct MainMenuControllerCoverageTests {
         let (_, cleanup) = seedClips(["\(m)Tooltip"])
         defer { cleanup() }
 
-        let c = MainMenuController()
+        let c = MainMenuController(context: container.mainContext)
         let menu = try historyMenu(driving: m, on: c)
         let clipItem = try #require(allItems(menu).first { $0.representedObject is ClipRecord })
         #expect(clipItem.toolTip == "")
@@ -422,7 +447,7 @@ struct MainMenuControllerCoverageTests {
         let (_, cleanup) = seedClips(["\(m)A", "\(m)B", "\(m)C"])
         defer { cleanup() }
 
-        let c = MainMenuController()
+        let c = MainMenuController(context: container.mainContext)
         let menu = try historyMenu(driving: m, on: c)
 
         // 3 clips, 2 per overflow folder → "1 - 2" and "3 - 3".
@@ -438,7 +463,7 @@ struct MainMenuControllerCoverageTests {
         defer { restore() }
         UserDefaults.standard.set(true, forKey: PreferenceKeys.showLabelsInMenu)
 
-        let c = MainMenuController()
+        let c = MainMenuController(context: container.mainContext)
         // A marker matching nothing in the store: search field (0), separator (1),
         // "History" label (2), "No matches" (3, disabled).
         let menu = try historyMenu(driving: marker(), on: c)
@@ -472,7 +497,7 @@ struct MainMenuControllerCoverageTests {
 
     @Test func actionsMenuForStringClipListsWholeDefaultTree() throws {
         try withDefaultActions {
-            let c = MainMenuController()
+            let c = MainMenuController(context: container.mainContext)
             let clip = ClipRecord(typeIdentifiers: ["String"], stringValue: "hi", contentHash: 1)
             let menu = c.buildActionsMenu(forClip: clip, snippet: nil)
 
@@ -498,7 +523,7 @@ struct MainMenuControllerCoverageTests {
 
     @Test func actionsMenuForFilenamesClipShowsOnlyRemove() throws {
         try withDefaultActions {
-            let c = MainMenuController()
+            let c = MainMenuController(context: container.mainContext)
             // A Filenames-only clip: "Paste as Plain Text" and the JS actions need
             // String, so Case/Trim filter to empty and drop out — only the
             // all-types "Remove" survives.
@@ -510,7 +535,7 @@ struct MainMenuControllerCoverageTests {
 
     @Test func actionsMenuForSnippetTreatsTargetAsString() throws {
         try withDefaultActions {
-            let c = MainMenuController()
+            let c = MainMenuController(context: container.mainContext)
             let snippet = Snippet(title: "t", content: "c")
             let menu = c.buildActionsMenu(forClip: nil, snippet: snippet)
             #expect(menu.items.map(\.title) == ["Paste as Plain Text", "Case", "Trim", "Remove"])
@@ -549,7 +574,7 @@ struct MainMenuControllerCoverageTests {
         defer { cleanupClips() }
 
         try withDefaultActions {
-            let c = MainMenuController()
+            let c = MainMenuController(context: container.mainContext)
             let clip = ClipRecord(typeIdentifiers: ["String"], stringValue: "hi", contentHash: 1)
             #expect(imagedItemsHiddenOnMacOS27(c.buildSnippetsMenu()) == [])
             let history = try historyMenu(driving: m, on: c)

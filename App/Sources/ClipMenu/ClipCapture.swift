@@ -63,7 +63,10 @@ enum PasteboardReader {
         // 768-793; default exclude list = OpenOffice.org, AppController.m:103-118).
         if frontAppIsExcluded() { return nil }
 
-        let pboard = NSPasteboard.general
+        return snapshot(from: .general, store: storeTypes())
+    }
+
+    static func snapshot(from pboard: NSPasteboard, store: [String: Bool]) -> PasteboardSnapshot? {
         guard let available = pboard.types else { return nil }
 
         // Honor the nspasteboard.org privacy markers: password managers mark
@@ -71,7 +74,6 @@ enum PasteboardReader {
         // expect clipboard recorders to skip the change entirely.
         if containsPrivacyMarker(available.map(\.rawValue)) { return nil }
 
-        let store = storeTypes()
         // If the user disabled every type, store nothing (ClipsController.m:675-678).
         guard store.values.contains(true) else { return nil }
 

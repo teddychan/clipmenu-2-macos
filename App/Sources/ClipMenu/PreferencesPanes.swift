@@ -520,7 +520,7 @@ struct MenuPreferencesView: View {
 /// PICT is dead on modern macOS.
 struct TypePreferencesView: View {
     /// Legacy type name (storeTypes key) → display label, in xib order.
-    private static let types: [(name: String, label: String)] = [
+    static let types: [(name: String, label: String)] = [
         ("String", "Plain Text"),
         ("RTF", "Rich Text Format (RTF)"),
         ("PDF", "PDF"),

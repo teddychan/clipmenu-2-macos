@@ -20,8 +20,7 @@ enum Paster {
 
     /// Write all of a clip's representations to the general pasteboard
     /// (ClipsController.m:510-560).
-    static func copy(_ clip: ClipRecord) {
-        let pboard = NSPasteboard.general
+    static func copy(_ clip: ClipRecord, to pboard: NSPasteboard = .general) {
         let offered = offeredTypeNames(for: clip.typeIdentifiers)
         let types = offered.compactMap(pasteboardType(forName:))
         pboard.declareTypes(types, owner: nil)
@@ -81,18 +80,23 @@ enum Paster {
     /// (default YES, AppController.m:133). Returns false if paste was skipped
     /// (App Store/sandboxed build, pref off, or Accessibility not granted).
     @discardableResult
-    static func paste() -> Bool {
+    static func paste(_ clip: ClipRecord? = nil, to board: NSPasteboard = .general,
+                      channel: DistributionChannel = .current,
+                      defaults: UserDefaults = .standard,
+                      trusted: @MainActor () -> Bool = ensureAccessibilityTrusted,
+                      post: (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }) -> Bool {
+        if let clip { copy(clip, to: board) }
         // The App Store (sandboxed) build cannot post synthetic key events into
         // other apps; never attempt it. The inputPasteCommand pref can arrive
         // `true` via iCloud settings sync from a direct-build install, so this
         // guard — not just the disabled Settings toggle — is what guarantees we
         // don't try a sandbox-blocked CGEvent post.
-        guard DistributionChannel.current == .direct else { return false }
-        guard UserDefaults.standard.object(forKey: PreferenceKeys.inputPasteCommand) as? Bool ?? true else {
+        guard channel == .direct else { return false }
+        guard defaults.object(forKey: PreferenceKeys.inputPasteCommand) as? Bool ?? true else {
             return false
         }
-        guard ensureAccessibilityTrusted() else { return false }
-        return postCommandV()
+        guard trusted() else { return false }
+        return postCommandV(post)
     }
 
     /// True if trusted for Accessibility; otherwise shows the system prompt
@@ -107,7 +111,7 @@ enum Paster {
         return AXIsProcessTrustedWithOptions(options)
     }
 
-    private static func postCommandV() -> Bool {
+    private static func postCommandV(_ post: (CGEvent) -> Void) -> Bool {
         let source = CGEventSource(stateID: .combinedSessionState)
         let vKeyCode: CGKeyCode = 9 // kVK_ANSI_V
         guard let keyDown = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: true),
@@ -115,8 +119,8 @@ enum Paster {
         else { return false }
         keyDown.flags = .maskCommand
         keyUp.flags = .maskCommand
-        keyDown.post(tap: .cghidEventTap)
-        keyUp.post(tap: .cghidEventTap)
+        post(keyDown)
+        post(keyUp)
         return true
     }
 

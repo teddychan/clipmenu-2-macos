@@ -10,6 +10,14 @@ import Foundation
 enum SettingsSidecar {
     static let fileName = "ClipMenu-Settings.plist"
 
+    static func writeOnQuit(from defaults: UserDefaults) {
+        guard BackupFolder.automaticBackupEnabled(defaults: defaults),
+              let folder = BackupFolder.resolvedURL(defaults: defaults) else { return }
+        let scoped = folder.startAccessingSecurityScopedResource()
+        defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+        write(from: defaults, to: folder.appending(path: fileName))
+    }
+
     /// Preference keys that follow the user across Macs. Excludes machine-local
     /// flags: `loginItem` (per-machine launch state), `suppressAlertForLoginItem`,
     /// `didMigrateToSplitStores`, the backup-folder bookmark/meta, and onboarding.

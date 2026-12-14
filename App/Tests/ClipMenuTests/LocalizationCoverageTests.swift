@@ -50,7 +50,7 @@ import Foundation
         #expect(Self.sourceKeys.count > 100)
     }
 
-    @Test(arguments: languages)
+    @MainActor @Test(arguments: ["en"] + languages)
     func everySourceKeyIsTranslated(_ language: String) throws {
         let kitURL = AppResources.bundle.bundleURL.deletingLastPathComponent()
             .appending(path: "DragonKit_DragonKit.bundle")
@@ -58,7 +58,18 @@ import Foundation
         let app = Self.table(AppResources.bundle, "Localizable", language)
         let kitTable = Self.table(kit, "DragonKit", language)
         try #require(!app.isEmpty && !kitTable.isEmpty)
-        let missing = Self.sourceKeys.filter { app[$0] == nil && kitTable[$0] == nil }
+        let sidebar = SettingsWindowController.shared.settingsPanes.map(\.title)
+        let typeLabels = TypePreferencesView.types.map(\.label).filter { !["PDF", "URL"].contains($0) }
+        let sharedKeys = Self.table(kit, "DragonKit", "en").keys
+        let keys = Self.sourceKeys.union(sidebar).union(typeLabels).union(sharedKeys)
+        let missing = keys.filter { key in
+            guard let value = app[key] ?? kitTable[key] else {
+                // English prose is its own fallback in L(). Namespaced keys never are.
+                return language != "en" || key.hasPrefix("DragonKit.") || key.hasPrefix("app.")
+            }
+            return value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || ((key.hasPrefix("DragonKit.") || key.hasPrefix("app.")) && value == key)
+        }
         #expect(missing.isEmpty, "\(language) has no translation for \(missing.sorted())")
     }
 

@@ -70,8 +70,15 @@ actor PasteboardMonitor {
     }
 
     private func poll() async {
-        let current = NSPasteboard.general.changeCount
-        guard current != lastChangeCount else { return }
+        guard let snapshot = Self.readChange(lastChangeCount: &lastChangeCount,
+            changeCount: { NSPasteboard.general.changeCount }, read: PasteboardReader.snapshot) else { return }
+        await clipStore?.capture(snapshot)
+    }
+
+    static func readChange(lastChangeCount: inout Int, changeCount: () -> Int,
+                           read: () -> PasteboardSnapshot?) -> PasteboardSnapshot? {
+        let current = changeCount()
+        guard current != lastChangeCount else { return nil }
         lastChangeCount = current
 
         // Read and persist off the main actor (ClipsController.m:610-643). Per-app
@@ -82,12 +89,11 @@ actor PasteboardMonitor {
         // made in a non-excluded app whenever an excluded app happened to be
         // frontmost at the prior tick (a clipboard manager silently losing clips
         // is worse than the narrow race it closed).
-        guard let snapshot = PasteboardReader.snapshot() else { return }
+        guard let snapshot = read() else { return nil }
         // snapshot() checks the front app and the privacy markers before it reads
         // the payload. If another app copied in between (1Password writing a
         // concealed password, say), the payload belongs to that newer copy, so
         // drop this one; the next poll sees the new changeCount and reads it whole.
-        guard NSPasteboard.general.changeCount == current else { return }
-        await clipStore?.capture(snapshot)
+        return changeCount() == current ? snapshot : nil
     }
 }
