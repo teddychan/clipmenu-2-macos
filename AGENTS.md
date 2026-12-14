@@ -38,6 +38,8 @@ The script requires the pinned ClipMenu Dev identity in the host's login keychai
 
 ### Stage and run Debug in an offline guest
 
+The host tests cover staging only. Run and verify `guest-run.sh` (staged as `run.sh`) only inside the guest VM, including dry runs. Check archive extraction, path and label refusals, disk detachment and the result report there.
+
 1. On the host, complete the build-only steps above. Use the exported zip and a new absolute staging folder for each lane.
 
 2. On the host, stage the zip and runner. Check that the command prints the folder and both SHA-256 digests.
