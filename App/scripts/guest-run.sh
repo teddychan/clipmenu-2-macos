@@ -7,10 +7,8 @@ result=${1-}
 label=${2-}
 mode=${3-stage}
 root=${CLIPMENU_TEST_ROOT-}
-home=$HOME
 if [[ -n $root ]]; then
     [[ $root =~ ^/private/tmp/.+ && $(realpath "$root") == "$root" && ${CLIPMENU_DRY_RUN-} == 1 ]]
-    home=$root/home
 fi
 input=$root/Volumes/QAINPUT
 output=$root/Volumes/QAOUTPUT
@@ -46,6 +44,12 @@ trap '
 [[ $# == 2 || ( $# == 3 && $mode == run ) ]]
 reason="label must be alphanumeric"
 [[ $label =~ ^[A-Za-z0-9]+$ ]]
+reason="HOME is unset or empty"
+home=${HOME-}
+[[ -n $home ]]
+if [[ -n $root ]]; then
+    home=$root/home
+fi
 reason="unsafe home or QA path"
 [[ $(realpath "$home") == "$home" && ! -L $home/QA ]]
 shopt -s nocasematch
@@ -91,7 +95,17 @@ if [[ $mode == stage ]]; then
     '
     tar -tvf payload.zip | awk '
         /^[-d]/ {next}
-        /^l/ && / ClipMenu 2 Debug\.app\/Contents\/Frameworks\/Sparkle\.framework\/[A-Za-z0-9_.\/-]+ -> [A-Za-z0-9_][A-Za-z0-9_.\/-]{0,}$/ && !/\.\./ {next}
+        /^l/ {
+            # Remove exactly eight bsdtar fields, preserving spaces in the path.
+            for (i = 1; i <= 8; i++)
+                if (!sub(/^[^[:space:]]+[[:space:]]+/, "")) exit 1
+            if (split($0, link, " -> ") != 2) exit 1
+            if (link[1] !~ /^ClipMenu 2 Debug\.app\/Contents\/Frameworks\/Sparkle\.framework\/[A-Za-z0-9_.\/-]+$/) exit 1
+            if (link[1] ~ /\/\.\.(\/|$)/) exit 1
+            if (link[2] !~ /^[A-Za-z0-9_]/ || link[2] ~ /[^A-Za-z0-9_.\/-]/) exit 1
+            if (link[2] ~ /(^|\/)\.\.(\/|$)/) exit 1
+            next
+        }
         {exit 1}
     '
     reason="extraction failed"
@@ -101,7 +115,7 @@ fi
 reason="invalid Debug bundle"
 plist=$app/Contents/Info.plist
 exe=$app/Contents/MacOS/ClipMenu
-[[ $(realpath "$plist") == "$plist" && $(realpath "$exe") == "$exe" && -x $exe ]]
+[[ $(realpath "$plist") == "$plist" && $(realpath "$exe") == "$exe" && -f $exe && -x $exe ]]
 bundle_id=$(plutil -extract CFBundleIdentifier raw "$plist")
 [[ $bundle_id == com.dragonapp.clipmenu-2.debug ]]
 [[ $(plutil -extract CFBundleExecutable raw "$plist") == ClipMenu ]]
@@ -119,18 +133,17 @@ else
     open -n "$app"
     reason="no matching running Debug process"
     for ((attempt=0; attempt<40; attempt++)); do
-        if osascript -l JavaScript - "$bundle_id" "$exe" <<'JXA'
-ObjC.import('AppKit')
+        if osascript -l JavaScript -e '
+ObjC.import("AppKit")
 function run(args) {
     const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(args[0])
     for (let i = 0; i < apps.count; i++) {
         const app = apps.objectAtIndex(i)
         if (app.isFinishedLaunching && ObjC.unwrap(app.executableURL.path) === args[1]) return
     }
-    throw Error('waiting for Debug')
+    throw Error("waiting for Debug")
 }
-JXA
-        then
+' "$bundle_id" "$exe"; then
             process=$exe
             break
         fi
