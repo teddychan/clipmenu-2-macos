@@ -200,6 +200,34 @@ class GuestPayload(unittest.TestCase):
         self.assertEqual(self.host().returncode, 0)
         self.assertIn("archive", self.stage(status="failed")["reason"])
 
+    def test_embedded_arrow_cannot_move_link_into_sparkle(self):
+        link = ZipInfo("ClipMenu 2 Debug.app/Contents/Resources/other")
+        link.external_attr = 0o120777 << 16
+        with ZipFile(self.zip, "w") as archive:
+            archive.writestr(link, "fake ClipMenu 2 Debug.app/Contents/Frameworks/Sparkle.framework/Versions/Current -> B")
+        self.assertEqual(self.host().returncode, 0)
+        self.assertEqual(self.stage(status="failed")["reason"], "unsafe archive entry")
+        self.assertFalse((self.home / "QA/laneA/ClipMenu 2 Debug.app").exists())
+
+    def test_sparkle_relative_link_extracts(self):
+        versions = "ClipMenu 2 Debug.app/Contents/Frameworks/Sparkle.framework/Versions"
+        link = ZipInfo(f"{versions}/Current")
+        link.external_attr = 0o120777 << 16
+        with ZipFile(self.zip, "w") as archive:
+            archive.writestr(f"{versions}/B/resource", "fixture")
+            archive.writestr(link, "B")
+        self.assertEqual(self.host().returncode, 0)
+        # This framework-only archive should reach the subsequent bundle check.
+        self.assertEqual(self.stage(status="failed")["reason"], "invalid Debug bundle")
+        current = self.home / "QA/laneA" / versions / "Current"
+        self.assertEqual(os.readlink(current), "B")
+        self.assertEqual((current / "resource").read_text(), "fixture")
+
+    def test_unset_home_reports_failure(self):
+        self.assertEqual(self.host().returncode, 0)
+        del self.env["HOME"]
+        self.assertIn("HOME", self.stage(status="failed")["reason"])
+
     def test_local_recheck(self):
         self.prepare()
         self.stage()
