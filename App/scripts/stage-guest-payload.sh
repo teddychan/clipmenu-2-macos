@@ -9,7 +9,10 @@ if [[ $# != 2 || ${1:0:1} != / || ${2:0:1} != / ]]; then
     exit 2
 fi
 zip=$1
-out=${2%/}
+out=$2
+while [[ $out != / && $out =~ /$ ]]; do
+    out=${out%/}
+done
 runner=$(dirname "$0")/guest-run.sh
 for file in "$zip" "$runner"; do
     if [[ ! -f $file || -L $file || $(stat -f %l "$file") != 1 ]]; then
