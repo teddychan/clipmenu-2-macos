@@ -34,7 +34,31 @@ cd ~/git/clipmenu-2-macos && git log -1 --format=%cI
 cd ~/git/clipmenu-2-macos/App && bash scripts/run-debug.sh --build-only /tmp/clipmenu-debug-1468 1468 2026-12-08T16:55:11+08:00
 ```
 
-The script requires the pinned ClipMenu Dev identity in the host's login keychain. It creates `ClipMenu 2 Debug.app` and `ClipMenu 2 Debug.zip` in the output directory and prints both paths, the SHA-256 of `Contents/MacOS/ClipMenu` and the signing CDHash. It exits without stopping, installing or launching an app. Copy the zip to the guest.
+The script requires the pinned ClipMenu Dev identity in the host's login keychain. It creates `ClipMenu 2 Debug.app` and `ClipMenu 2 Debug.zip` in the output directory and prints both paths, the SHA-256 of `Contents/MacOS/ClipMenu` and the signing CDHash. It exits without stopping, installing or launching an app.
+
+### Stage and run Debug in an offline guest
+
+1. On the host, complete the build-only steps above. Use the exported zip and a new absolute staging folder for each lane.
+
+2. On the host, stage the zip and runner. Check that the command prints the folder and both SHA-256 digests.
+
+```sh
+cd ~/git/clipmenu-2-macos/App && bash scripts/stage-guest-payload.sh "/tmp/clipmenu-debug-1468/ClipMenu 2 Debug.zip" /tmp/clipmenu-input-A1468
+```
+
+3. At the guest console, use a fresh test account with no personal data on screen. Mount the staged folder as the root of read-only `/Volumes/QAINPUT` and a fresh writable disk at `/Volumes/QAOUTPUT`. Choose an unused alphanumeric label. Stage without launching.
+
+```sh
+cd ~ && /bin/bash /Volumes/QAINPUT/run.sh /Volumes/QAOUTPUT/result A1468
+```
+
+Wait for `/Volumes/QAOUTPUT/result/result.json` to report `staged`. Detach QAINPUT and run the local copy with the same label.
+
+```sh
+cd ~ && /bin/bash ~/QA/A1468/run.sh /Volumes/QAOUTPUT/result A1468 run
+```
+
+Check the updated report for `running`, version, build and process path, and look for `main.png` beside it. On failure, read the reason and use a new label for a new stage.
 
 ### Debug test hooks
 
