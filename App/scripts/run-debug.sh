@@ -279,7 +279,7 @@ if [[ -n "$OUT_DIR" ]]; then
     SIGNED="$STAGE/$APP_NAME.app"
     mv "$APP" "$SIGNED"
     ditto -c -k --keepParent "$SIGNED" "$STAGE/$APP_NAME.zip"
-    SHA256="$(shasum -a 256 < "$SIGNED/Contents/MacOS/ClipMenu")"
+    SHA256="$(/sbin/sha256sum < "$SIGNED/Contents/MacOS/ClipMenu")"
     signature="$(codesign -d --verbose=4 "$SIGNED" 2>&1)"
     CDHASH="$(grep '^CDHash=' <<<"$signature")"
     mv "$SIGNED" "$STAGE/$APP_NAME.zip" "$OUT_DIR/"
