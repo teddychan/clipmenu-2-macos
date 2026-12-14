@@ -83,8 +83,6 @@ if [[ -L "$HOME/Applications" ]]; then
     exit 2
 fi
 
-source scripts/debug-paths.sh
-
 identity_args=(-p codesigning)
 sign_args=(--force --deep)
 if [[ -n "$OUT_DIR" ]]; then
@@ -92,24 +90,37 @@ if [[ -n "$OUT_DIR" ]]; then
         echo "error: use an absolute output path without . or .. components or newlines." >&2
         exit 2
     fi
-    while [[ "$OUT_DIR" == */ ]]; do OUT_DIR="${OUT_DIR%/}"; done
-    check_export_path "$OUT_DIR"
-    if [[ -e "$OUT_DIR" || -L "$OUT_DIR" ]]; then
+    # Keep the caller's OUT_DIR unchanged for writes. Trim separators only for validation.
+    candidate="$OUT_DIR"
+    while [[ "$candidate" == */ ]]; do candidate="${candidate%/}"; done
+    shopt -s nocasematch
+    case "$candidate/" in
+        /applications/*|/system/volumes/data/applications/*|*.app/*|*/applications/)
+            echo "error: refusing output folder in Applications, named Applications or inside an app bundle." >&2
+            exit 2 ;;
+    esac
+    shopt -u nocasematch
+    if [[ -e "$candidate" || -L "$candidate" ]]; then
         echo "error: choose a new output folder, not an existing path or symlink." >&2
         exit 2
     fi
 
     # Resolve the parent before creating anything. Check aliases of both Applications
     # folders by file identity, including ancestors of the selected parent.
-    parent="$(cd -P "${OUT_DIR%/*}/" && pwd -P)" \
+    parent="$(cd -P "${candidate%/*}/" && pwd -P)" \
       || { echo "error: the output folder's parent must exist." >&2; exit 2; }
-    if [[ ! "$parent" -ef "${OUT_DIR%/*}/" ]]; then
+    if [[ ! "$parent" -ef "${candidate%/*}/" ]]; then
         echo "error: cannot resolve the output parent safely." >&2
         exit 2
     fi
     OUT_PARENT="$parent"
-    OUT_DIR="${parent%/}/${OUT_DIR##*/}"
-    check_export_path "$OUT_DIR"
+    shopt -s nocasematch
+    case "$parent/" in
+        /applications/*|/system/volumes/data/applications/*|*.app/*)
+            echo "error: refusing output folder under Applications or inside an app bundle." >&2
+            exit 2 ;;
+    esac
+    shopt -u nocasematch
     while [[ -n "$parent" ]]; do
         if [[ "$parent" -ef /Applications || "$parent" -ef "$HOME/Applications" ]]; then
             echo "error: refusing to export into Applications." >&2
@@ -156,6 +167,9 @@ IDENTITY="$SIGN_IDENTITY_SHA1"
 # updater stays inert on the Debug channel; see UpdaterUI.isSupported and the
 # SUEnableAutomaticChecks stamp below.
 export CLIPMENU_SPARKLE=1         # include the Sparkle updater locally
+if [[ -n "$OUT_DIR" ]]; then
+    echo "Building ClipMenu for export"
+fi
 swift build -c debug --arch arm64
 BIN_PATH="$(swift build -c debug --arch arm64 --show-bin-path)"
 
@@ -170,13 +184,14 @@ DEBUG_ID="com.dragonapp.clipmenu-2.debug"
 # leaves no ad-hoc .app behind; the EXIT trap removes the staging folder either way.
 if [[ -n "$OUT_DIR" ]]; then
     # Reserve the destination and stage on its volume so publishing is a rename.
-    current_parent="$(cd -P "$OUT_PARENT" && pwd -P)"
+    current_parent="$(cd -P "${candidate%/*}/" && pwd -P)"
     if [[ "$current_parent" != "$OUT_PARENT" ]]; then
         echo "error: output parent changed during the build." >&2
         exit 2
     fi
-    mkdir "$OUT_DIR"
-    STAGE="$(mktemp -d "$OUT_DIR/.run-debug.XXXXXX")"
+    mkdir -m 700 "$OUT_DIR"
+    mkdir "$OUT_DIR/.run-debug"
+    STAGE="$OUT_DIR/.run-debug"
 else
     # Remove the fixed .build/ClipMenu 2 Debug.app from earlier versions.
     rm -rf ".build/ClipMenu 2 Debug.app"
@@ -291,22 +306,32 @@ fi
 # the mkdir, so a refused place never gets a folder created in it.
 REAL_HOME="$HOME"
 INSTALL_DIR="$REAL_HOME/Applications"
-refuse_system_or_bundle "$REAL_HOME" "HOME"
-refuse_system_or_bundle "$INSTALL_DIR" "install folder"
 # Validation only: the physical paths below are never used as write targets. A symlinked
 # HOME (or ancestor) can resolve into /Applications or an app bundle while the alias looks fine.
 PHYS_HOME="$(cd "$REAL_HOME" && pwd -P)" \
   || { echo "error: HOME ($HOME) is not an existing folder that can be entered; refusing." >&2; exit 2; }
-refuse_system_or_bundle "$PHYS_HOME" "HOME (physical)"
+PHYS_INSTALL=""
 if [[ -e "$INSTALL_DIR" ]]; then
     PHYS_INSTALL="$(cd "$INSTALL_DIR" && pwd -P)" \
       || { echo "error: $INSTALL_DIR cannot be entered; refusing." >&2; exit 2; }
-    refuse_system_or_bundle "$PHYS_INSTALL" "install folder (physical)"
 fi
+shopt -s nocasematch
+for folder in "$REAL_HOME" "$INSTALL_DIR" "$PHYS_HOME" "$PHYS_INSTALL"; do
+    case "$folder/" in
+        /applications/*|/system/volumes/data/applications/*|*.app/*)
+            echo "error: $folder is in the system Applications folder or an app bundle; refusing." >&2
+            exit 2 ;;
+    esac
+done
 mkdir -p "$INSTALL_DIR"
 PHYS_INSTALL="$(cd "$INSTALL_DIR" && pwd -P)" \
   || { echo "error: $INSTALL_DIR cannot be entered; refusing." >&2; exit 2; }
-refuse_system_or_bundle "$PHYS_INSTALL" "install folder (physical)"
+case "$PHYS_INSTALL/" in
+    /applications/*|/system/volumes/data/applications/*|*.app/*)
+        echo "error: $PHYS_INSTALL is in the system Applications folder or an app bundle; refusing." >&2
+        exit 2 ;;
+esac
+shopt -u nocasematch
 if [[ "$INSTALL_DIR" -ef /Applications ]]; then
     echo "error: HOME/Applications resolves to the system Applications folder; refusing to install there." >&2
     exit 2
