@@ -13,7 +13,7 @@ out=$2
 while [[ $out != / && $out =~ /$ ]]; do
     out=${out%/}
 done
-runner=$(dirname "$0")/guest-run.sh
+runner=$(realpath "$(dirname "$0")")/guest-run.sh
 for file in "$zip" "$runner"; do
     if [[ ! -f $file || -L $file || $(stat -f %l "$file") != 1 ]]; then
         echo "Expected a regular, unlinked input" >&2
@@ -26,7 +26,7 @@ if (( size > 2147483648 )); then
     exit 2
 fi
 
-parent=$(cd -P "$(dirname "$out")" && pwd -P)
+parent=$(realpath "$(dirname "$out")")
 if [[ $out/ =~ /Applications/ || $parent/ =~ /Applications/ || -e $out || -L $out ]]; then
     echo "Choose a new folder outside Applications" >&2
     exit 2
@@ -34,7 +34,9 @@ fi
 mkdir -m 700 "$out"
 cp "$zip" "$out/payload.zip"
 cp "$runner" "$out/run.sh"
-cd "$out"
-shasum -a 256 payload.zip run.sh > SHA256SUMS
+for name in payload.zip run.sh; do
+    digest=$(shasum -a 256 < "$out/$name")
+    printf '%s  %s\n' "${digest:0:64}" "$name"
+done > "$out/SHA256SUMS"
 printf '%s\n' "$out"
-cat SHA256SUMS
+cat "$out/SHA256SUMS"

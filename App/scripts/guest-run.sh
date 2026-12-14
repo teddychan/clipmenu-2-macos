@@ -60,40 +60,50 @@ app="$lane/ClipMenu 2 Debug.app"
 if [[ $mode == stage ]]; then
     reason="unsafe input disk"
     [[ $(realpath "$input") == "$input" && $0 == "$input/run.sh" ]]
-    cd "$input"
-    for file in payload.zip run.sh SHA256SUMS; do
-        [[ -f $file && ! -L $file && $(stat -f %l "$file") == 1 ]]
-    done
-    reason="input checksum mismatch"
-    shasum -a 256 payload.zip run.sh | cmp - SHA256SUMS
-    reason="label already exists or cannot be created"
-    mkdir -p "$home/QA"
-    mkdir "$lane"
-    reason="local copy or checksum failed"
-    cp payload.zip run.sh SHA256SUMS "$lane/"
+    sources=("$input" "$lane")
 else
     reason="detach QAINPUT before running"
     [[ ! -e $input && ! -L $input ]]
     reason="wrong staged runner"
     [[ $0 == "$lane/run.sh" && -f $lane/.staged && ! -L $lane/.staged ]]
+    sources=("$lane")
 fi
-[[ -d $lane && ! -L $lane ]]
-cd "$lane"
-for file in payload.zip run.sh SHA256SUMS; do
-    [[ -f $file && ! -L $file && $(stat -f %l "$file") == 1 ]]
+
+# Stage verifies the input before copying, then verifies the local copy.
+# Run verifies only the local copy after the input disk is detached.
+for source in "${sources[@]}"; do
+    reason="unsafe payload path"
+    [[ -d $source && ! -L $source ]]
+    for file in "$source/payload.zip" "$source/run.sh" "$source/SHA256SUMS"; do
+        [[ -f $file && ! -L $file && $(stat -f %l "$file") == 1 ]]
+    done
+    reason="local checksum mismatch"
+    if [[ $source == "$input" ]]; then
+        reason="input checksum mismatch"
+    fi
+    for name in payload.zip run.sh; do
+        digest=$(shasum -a 256 < "$source/$name")
+        printf '%s  %s\n' "${digest:0:64}" "$name"
+    done | cmp - "$source/SHA256SUMS"
+
+    if [[ $source == "$input" ]]; then
+        reason="label already exists or cannot be created"
+        mkdir -p "$home/QA"
+        mkdir "$lane"
+        reason="local copy failed"
+        cp "$input/payload.zip" "$input/run.sh" "$input/SHA256SUMS" "$lane/"
+    fi
 done
-reason="local checksum mismatch"
-shasum -a 256 payload.zip run.sh | cmp - SHA256SUMS
 
 if [[ $mode == stage ]]; then
     reason="unsafe archive entry"
     # ditto stores resource forks under __MACOSX. Only Sparkle may link
     # within its framework, using relative targets without parent steps.
-    tar -tf payload.zip | awk '
+    tar -tf "$lane/payload.zip" | awk '
         !/^(__MACOSX\/)?ClipMenu 2 Debug\.app(\/|$)/ && !/^__MACOSX\/(\._ClipMenu 2 Debug\.app)?$/ {exit 1}
         /(^|\/)\.\.(\/|$)|\\/ {exit 1}
     '
-    tar -tvf payload.zip | awk '
+    tar -tvf "$lane/payload.zip" | awk '
         /^[-d]/ {next}
         /^l/ {
             # Remove exactly eight bsdtar fields, preserving spaces in the path.
@@ -109,7 +119,7 @@ if [[ $mode == stage ]]; then
         {exit 1}
     '
     reason="extraction failed"
-    ditto -x -k payload.zip "$lane"
+    ditto -x -k "$lane/payload.zip" "$lane"
 fi
 
 reason="invalid Debug bundle"
@@ -124,7 +134,7 @@ build=$(plutil -extract CFBundleVersion raw "$plist")
 reason="signature verification failed"
 codesign --verify --strict --deep "$app"
 if [[ $mode == stage ]]; then
-    touch .staged
+    touch "$lane/.staged"
     status=staged
 elif [[ ${CLIPMENU_DRY_RUN-} == 1 ]]; then
     status=dry_run
