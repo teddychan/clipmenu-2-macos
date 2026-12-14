@@ -82,7 +82,7 @@ for source in "${sources[@]}"; do
         reason="input checksum mismatch"
     fi
     for name in payload.zip run.sh; do
-        digest=$(shasum -a 256 < "$source/$name")
+        digest=$(/sbin/sha256sum < "$source/$name")
         printf '%s  %s\n' "${digest:0:64}" "$name"
     done | cmp - "$source/SHA256SUMS"
 
