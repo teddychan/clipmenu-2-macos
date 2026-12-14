@@ -27,6 +27,18 @@ private extension Binding where Value == Int {
 
 // MARK: - General pane
 
+#if DEBUG
+extension GeneralPreferencesView {
+    init(arguments: [String]) {
+        self.init()
+        if arguments.contains("--debug-pending-login") {
+            loginStatus = { .requiresApproval }
+            setLoginEnabled = { _ in }
+        }
+    }
+}
+#endif
+
 struct GeneralPreferencesView: View {
     var loginStatus: () -> LoginItem.Status = { LoginItem.status }
     var setLoginEnabled: (Bool) -> Void = LoginItem.setEnabled
@@ -330,7 +342,13 @@ struct GeneralPane: SettingsPane {
     let id = "general"
     let title = "General"
     let systemImage = "gearshape"
-    var paneBody: some View { GeneralPreferencesView() }
+    var paneBody: some View {
+        #if DEBUG
+        GeneralPreferencesView(arguments: CommandLine.arguments)
+        #else
+        GeneralPreferencesView()
+        #endif
+    }
 }
 
 

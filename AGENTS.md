@@ -12,6 +12,10 @@ ClipMenu 2: a macOS clipboard-history menu-bar app, built as a SwiftPM package u
 - In app code, load bundled resources through `AppResources.bundle`, not `Bundle.module`: SwiftPM's `.module` accessor doesn't look in `Contents/Resources` and `fatalError`s inside a packaged `.app`.
 - Give every `NSStatusItem` an `autosaveName` namespaced by bundle id (see `StatusItemController`). A shared literal makes release and debug builds share one menu-bar identity, so hiding one hides the other.
 
+### Debug test hooks
+
+With ClipMenu 2 Debug closed, run `open -n ~/Applications/"ClipMenu 2 Debug.app" --args --debug-pending-login`. Open Settings → General. Launch on Login should be on, even if the stored preference was off. Each time the pane opens, it reads `requiresApproval`. Toggling updates the Debug preference without changing the macOS login item. Relaunch without the argument to read the real status. Release builds omit this hook.
+
 ### DragonKit
 
 - Shared behavior (settings shell, About, What's New, Permissions, Uninstall, Updates, localization, design primitives) comes from the `dragon-kit` package at a version tag. Never fork or vendor it into the app: change dragon-kit, tag a release there, and raise the requirement in `App/Package.swift`.
