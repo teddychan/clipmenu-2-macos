@@ -2,6 +2,10 @@
 
 ## Before booking a screen
 
+Book a screen and start the smoke only after a green headless run with
+zero failures. Releases also require zero skips. Outside release runs,
+the only allowed skip is the signed export check when no export path is given.
+
 Use a clean checkout on a Mac. From the App package, run `swift build` and
 `swift test`. Record the commit, warnings, test count, failures, and skips.
 Use a disposable account with an expendable clipboard. Some existing tests
@@ -10,10 +14,10 @@ and collects events in memory.
 
 For each release, follow [Build Debug for a test VM](../../AGENTS.md#build-debug-for-a-test-vm)
 through the build-only export. Require zero warnings from the clean build.
-Use the same checkout and set `CLIPMENU_DEBUG_EXPORT` to the absolute directory
-containing the app and zip when running `swift test`. Leave `CLIPMENU_SPARKLE`
-unset for the regular test target. Without an export, Swift Testing skips the
-signed artifact check. A skipped check leaves packaging unverified.
+In the same checkout, set `CLIPMENU_DEBUG_EXPORT` to the absolute path of
+that release's build-only export directory containing the app and zip before
+running `swift test`. Leave `CLIPMENU_SPARKLE` unset for the regular test
+target. Confirm that `signedDebugExportMatchesCheckoutAndZip` ran and passed.
 
 ## Ten-minute GUI smoke per release
 
@@ -26,12 +30,23 @@ Use only synthetic markers. Other clipboard managers may record them.
 
 | Step | Minutes | Action and pass condition |
 | --- | ---: | --- |
-| 1. Menu | 1 | Launch only Debug through Launch Services. Confirm a single matching process, a visible status item, and a menu that opens and closes. Save the initial menu. |
+| 1. Menu | 1 | Launch only Debug through Launch Services. Confirm a single matching process, a visible status item, and a menu that opens and closes. Save the initial menu. A missing status item never passes. Follow the missing-item instructions below. |
 | 2. Settings | 2 | Open Settings from the menu. Check General, then select each remaining pane in the order below. Each pane must render content with readable labels. Return to General, close, and reopen. Check that General stays selected. |
 | 3. Launch on Login (L1) | 2 | In the disposable session only, turn login on, off, then on. Compare with macOS Login Items after each change. Reopen General and check the last state. Turn it off and confirm removal. Never approve a pending request for this check. |
-| 4. History and paste | 4 | Confirm Date last used and automatic paste are on. Use a verified unused Debug History shortcut. Copy unique short markers A then B, waiting for each capture. Focus the empty scratch field. Open History at the pointer, release modifiers, and check B above A. Choose A once. Require exactly A once in the field and on the clipboard, with no error or prompt. Reopen History and check A first, then dismiss. |
+| 4. History and paste | 4 | Confirm Date last used and automatic paste are on. Use a verified unused Debug History shortcut. Copy unique short markers A then B, waiting for each capture. Focus the empty scratch field. Press the shortcut to open History at the pointer, release modifiers, and check B above A. Choose A once. Require exactly A once in the field and on the clipboard, with no error or prompt. Log the four timestamps below. Reopen History and check A first, then dismiss. |
 | 5. Quit | 1 | Confirm login is off. Quit only the tracked Debug process normally and verify it exits. Run the cleanup checks below even after failure. |
 | **Total** | **10** | Record before and after evidence, both markers, and any blocked steps. |
+
+**Step 1 with a missing status item.** When the release version of Ice 2
+hides menu bar items, macOS 27 usually drops the unnotarized Debug status
+item. In that case, take a screenshot and mark step 1 **blocked by environment**.
+Continue step 4 through the History shortcut. In the release report, list
+opening and closing the status menu as **not covered** for this run.
+
+**Step 4 timing.** Label the run as VM or host. Use the same clock within
+each run and record timestamps to the millisecond for **shortcut pressed**,
+**popup visible**, **A chosen**, and **A first visible in the field**.
+Compare the shortcut-to-popup and selection-to-paste intervals across runs.
 
 The direct Debug sidebar has **General**, **Menu**, **Type**, **Action**,
 **Shortcuts**, **Permissions**, **Backup & Restore**, **What's New**,
@@ -41,8 +56,7 @@ Updates is inert in Debug. Opening that pane proves layout only.
 If a shortcut belongs to another app, stop. A temporary History binding can
 use Control-Option-Shift-Command-V only after checking it is free. The
 copy-only fallback disables automatic paste. It proves selection and reorder
-but cannot pass step 4. If only the status item is missing, report step 1
-blocked and try only the shortcut route. Stop on ambiguous focus, unexpected
+but cannot pass step 4. Stop on ambiguous focus, unexpected
 permissions, missing markers, or an untracked Debug instance.
 
 After exit, save final evidence. Restore the exact original Debug defaults,
@@ -61,7 +75,7 @@ The focused checks are outside the ten-minute release budget.
 | Check | Mode | Test or evidence |
 | --- | --- | --- |
 | Clean Debug build, no warnings | Headless | Build-only log from a fresh checkout |
-| Debug identity, names, numeric version, build count and date, agent flag, channel, updater off, ClipMenu Dev signature, zip integrity, executable, resources, Sparkle | Headless | `signedDebugExportMatchesCheckoutAndZip` |
+| Debug identity, names, numeric version, build count and date, agent flag, channel, updater off, ClipMenu Dev signature, zip integrity, executable, resources, Sparkle | Headless | `signedDebugExportMatchesCheckoutAndZip` must pass for every release. Known skip only outside release runs when `CLIPMENU_DEBUG_EXPORT` is unset because no export path was supplied. |
 | Release feed URL, key, build and marketing versions, title and download version | Headless | `releaseFeedPointsToTheCheckedInAppcast`, `UpdaterUITests`. The feed may trail a version bump. |
 | Status item installation, replacement and menu commands | Headless | `StatusItemControllerCoverageTests`, `mainMenuContainsStandardCommandItems` |
 | Visible status item, open, submenu traversal, dismissal and fresh menu | GUI | Steps 1 and 4. Check for a still-open menu before diagnosing stale rows. |
