@@ -12,6 +12,30 @@ ClipMenu 2: a macOS clipboard-history menu-bar app, built as a SwiftPM package u
 - In app code, load bundled resources through `AppResources.bundle`, not `Bundle.module`: SwiftPM's `.module` accessor doesn't look in `Contents/Resources` and `fatalError`s inside a packaged `.app`.
 - Give every `NSStatusItem` an `autosaveName` namespaced by bundle id (see `StatusItemController`). A shared literal makes release and debug builds share one menu-bar identity, so hiding one hides the other.
 
+### Build Debug for a test VM
+
+Run three separate calls on the host. Use the same checkout for all three. Replace the example count and date in the third call with the first two results as literals. Keep that call free of wrappers, git commands, variables and command substitutions.
+
+1. Read the build number.
+
+```sh
+cd ~/git/clipmenu-2-macos && git rev-list --count HEAD
+```
+
+2. Read the ISO commit date.
+
+```sh
+cd ~/git/clipmenu-2-macos && git log -1 --format=%cI
+```
+
+3. Choose a new absolute output directory under an existing parent, outside both Applications folders and any app bundle.
+
+```sh
+cd ~/git/clipmenu-2-macos/App && bash scripts/run-debug.sh --build-only /tmp/clipmenu-debug-1468 1468 2026-12-08T16:55:11+08:00
+```
+
+The script requires the pinned ClipMenu Dev identity in the host's login keychain. It creates `ClipMenu 2 Debug.app` and `ClipMenu 2 Debug.zip` in the output directory and prints both paths, the SHA-256 of `Contents/MacOS/ClipMenu` and the signing CDHash. It exits without stopping, installing or launching an app. Copy the zip to the guest.
+
 ### Debug test hooks
 
 With ClipMenu 2 Debug closed, run `open -n ~/Applications/"ClipMenu 2 Debug.app" --args --debug-pending-login`. For a normal launch without arguments, run this first:

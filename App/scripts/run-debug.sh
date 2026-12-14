@@ -17,7 +17,8 @@
 #
 # The build number and commit date come in as arguments, so the script itself never runs git.
 # A sandboxed caller that refuses git on the same command line as a build and file writes can
-# read both values with git in one call, then pass them to this script as literals in the next.
+# read each value separately, then pass both as literals. Prefix the arguments with
+# --build-only <out-dir> to export the signed app and zip without installing or launching.
 set -euo pipefail
 
 # Run from the package root (App/), which also holds the bundle inputs. The script doesn't cd
@@ -28,8 +29,12 @@ if [[ ! -f Package.swift || ! -f Info.plist || ! -f scripts/run-debug.sh ]]; the
     exit 2
 fi
 
-if [[ $# -ne 2 ]]; then
-    echo "usage: bash scripts/run-debug.sh <build-number> <commit-date>" >&2
+OUT_DIR=""
+if [[ $# -eq 4 && $1 == --build-only && -n $2 ]]; then
+    OUT_DIR="$2"
+    shift 2
+elif [[ $# -ne 2 ]]; then
+    echo "usage: bash scripts/run-debug.sh [--build-only <out-dir>] <build-number> <commit-date>" >&2
     echo "       the commit count and the commit's ISO 8601 date; see the Usage note at the top." >&2
     exit 2
 fi
@@ -78,6 +83,58 @@ if [[ -L "$HOME/Applications" ]]; then
     exit 2
 fi
 
+refuse_system_or_bundle() {
+    local lower
+    lower="$(printf '%s/' "$1" | tr '[:upper:]' '[:lower:]')"
+    case "$lower" in
+        /applications/*|/system/volumes/data/applications/*|*.app/*)
+            echo "error: $2 $1 is in the system Applications folder or an app bundle; refusing." >&2
+            exit 2 ;;
+    esac
+}
+
+identity_args=(-p codesigning)
+sign_args=(--force --deep)
+if [[ -n "$OUT_DIR" ]]; then
+    if [[ ! "$OUT_DIR" =~ $absolute_path_form || "$OUT_DIR" =~ $dot_component_form || "$OUT_DIR" == *$'\n'* ]]; then
+        echo "error: use an absolute output path without . or .. components or newlines." >&2
+        exit 2
+    fi
+    while [[ "$OUT_DIR" == */ ]]; do OUT_DIR="${OUT_DIR%/}"; done
+    refuse_system_or_bundle "$OUT_DIR" "output folder"
+    if [[ -e "$OUT_DIR" || -L "$OUT_DIR" ]]; then
+        echo "error: choose a new output folder, not an existing path or symlink." >&2
+        exit 2
+    fi
+
+    # Resolve the parent before creating anything. Check aliases of both Applications
+    # folders by file identity, including ancestors of the selected parent.
+    parent="$(cd -P "${OUT_DIR%/*}/" && pwd -P)" \
+      || { echo "error: the output folder's parent must exist." >&2; exit 2; }
+    if [[ ! "$parent" -ef "${OUT_DIR%/*}/" ]]; then
+        echo "error: cannot resolve the output parent safely." >&2
+        exit 2
+    fi
+    OUT_PARENT="$parent"
+    OUT_DIR="${parent%/}/${OUT_DIR##*/}"
+    refuse_system_or_bundle "$OUT_DIR" "physical output folder"
+    if [[ "$parent" -ef "$HOME" && "$(basename "$OUT_DIR" | tr '[:upper:]' '[:lower:]')" == applications ]]; then
+        echo "error: refusing to create HOME/Applications." >&2
+        exit 2
+    fi
+    while [[ -n "$parent" ]]; do
+        if [[ "$parent" -ef /Applications || "$parent" -ef "$HOME/Applications" ]]; then
+            echo "error: refusing to export into Applications." >&2
+            exit 2
+        fi
+        parent="${parent%/*}"
+    done
+
+    login_keychain="$HOME/Library/Keychains/login.keychain-db"
+    identity_args+=("$login_keychain")
+    sign_args+=(--keychain "$login_keychain")
+fi
+
 # Always sign with the shared, stable self-signed "ClipMenu Dev" identity, never ad-hoc.
 # macOS keys the Accessibility grant on the bundle id plus the designated requirement;
 # with this certificate the requirement is the same every build, so the grant survives
@@ -93,7 +150,7 @@ fi
 # trusted by the system, so look it up without -v (valid only), which would hide it.
 SIGN_IDENTITY_NAME="ClipMenu Dev"
 SIGN_IDENTITY_SHA1="975B9679A2F7EB512FE55179AEDC160C2008BA8D"
-if ! identities=$(security find-identity -p codesigning 2>/dev/null) \
+if ! identities=$(security find-identity "${identity_args[@]}" 2>/dev/null) \
   || ! grep -qE "^ *[0-9]+\) ${SIGN_IDENTITY_SHA1} \"${SIGN_IDENTITY_NAME}\"" <<<"$identities"; then
     echo "error: the shared \"$SIGN_IDENTITY_NAME\" code-signing identity (SHA-1 $SIGN_IDENTITY_SHA1)" >&2
     echo "       is not in the keychain. The Debug build is never ad-hoc signed, nor signed with" >&2
@@ -123,10 +180,20 @@ DEBUG_ID="com.dragonapp.clipmenu-2.debug"
 # can't swap the bundle this one installs), under a name without the .app extension, and
 # gets the .app name only once it is signed. A run that fails, or is killed outright,
 # leaves no ad-hoc .app behind; the EXIT trap removes the staging folder either way.
-# The fixed .build/ClipMenu 2 Debug.app of earlier versions of this script is removed.
-rm -rf ".build/ClipMenu 2 Debug.app"
-mkdir -p .build
-STAGE="$(mktemp -d .build/run-debug.XXXXXX)"
+if [[ -n "$OUT_DIR" ]]; then
+    # Reserve the destination and stage on its volume so publishing is a rename.
+    if [[ "$(cd -P "$OUT_PARENT" && pwd -P)" != "$OUT_PARENT" ]]; then
+        echo "error: output parent changed during the build." >&2
+        exit 2
+    fi
+    mkdir "$OUT_DIR"
+    STAGE="$(mktemp -d "$OUT_DIR/.run-debug.XXXXXX")"
+else
+    # Remove the fixed .build/ClipMenu 2 Debug.app from earlier versions.
+    rm -rf ".build/ClipMenu 2 Debug.app"
+    mkdir -p .build
+    STAGE="$(mktemp -d .build/run-debug.XXXXXX)"
+fi
 trap 'rm -rf "$STAGE"' EXIT
 APP="$STAGE/${APP_NAME}.app.partial"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -196,13 +263,25 @@ fi
 echo "Signing debug build with: $SIGN_IDENTITY_NAME ($SIGN_IDENTITY_SHA1)"
 # A failed signature stops here, before the installed Debug copy is stopped or replaced.
 if [ -d "$APP/Contents/Frameworks/Sparkle.framework" ]; then
-    codesign --force --deep --sign "$IDENTITY" "$APP/Contents/Frameworks/Sparkle.framework" \
+    codesign "${sign_args[@]}" --sign "$IDENTITY" "$APP/Contents/Frameworks/Sparkle.framework" \
       || { echo "error: codesign failed on Sparkle.framework; the installed Debug copy is untouched." >&2; exit 1; }
 fi
-codesign --force --deep --sign "$IDENTITY" "$APP" \
+codesign "${sign_args[@]}" --sign "$IDENTITY" "$APP" \
   || { echo "error: codesign failed on $APP; the installed Debug copy is untouched." >&2; exit 1; }
 
 echo "Assembled and signed $APP (id ${DEBUG_ID})"
+
+if [[ -n "$OUT_DIR" ]]; then
+    SIGNED="$STAGE/$APP_NAME.app"
+    mv "$APP" "$SIGNED"
+    ditto -c -k --keepParent "$SIGNED" "$STAGE/$APP_NAME.zip"
+    SHA256="$(shasum -a 256 < "$SIGNED/Contents/MacOS/ClipMenu")"
+    CDHASH="$(codesign -d --verbose=4 "$SIGNED" 2>&1 | grep '^CDHash=')"
+    mv "$SIGNED" "$STAGE/$APP_NAME.zip" "$OUT_DIR/"
+    printf 'App: %s\nZip: %s\nSHA256(Contents/MacOS/ClipMenu)=%s\n%s\n' \
+        "$OUT_DIR/$APP_NAME.app" "$OUT_DIR/$APP_NAME.zip" "${SHA256%% *}" "$CDHASH"
+    exit 0
+fi
 
 # Install into the user's own ~/Applications, which needs no admin rights, apart from the
 # release copy in /Applications, replacing the previous Debug copy outright. The rm -rf
@@ -220,15 +299,6 @@ fi
 # and anywhere inside an app bundle. The volume is usually case-insensitive and pwd -P keeps
 # the caller's spelling (/applications), so compare lowercased paths. HOME is checked before
 # the mkdir, so a refused place never gets a folder created in it.
-refuse_system_or_bundle() {
-    local lower
-    lower="$(printf '%s/' "$1" | tr '[:upper:]' '[:lower:]')"
-    case "$lower" in
-        /applications/*|/system/volumes/data/applications/*|*.app/*)
-            echo "error: $2 $1 is in the system Applications folder or an app bundle; refusing." >&2
-            exit 2 ;;
-    esac
-}
 REAL_HOME="$HOME"
 INSTALL_DIR="$REAL_HOME/Applications"
 refuse_system_or_bundle "$REAL_HOME" "HOME"
