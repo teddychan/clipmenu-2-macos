@@ -83,15 +83,7 @@ if [[ -L "$HOME/Applications" ]]; then
     exit 2
 fi
 
-refuse_system_or_bundle() {
-    local lower
-    lower="$(printf '%s/' "$1" | tr '[:upper:]' '[:lower:]')"
-    case "$lower" in
-        /applications/*|/system/volumes/data/applications/*|*.app/*)
-            echo "error: $2 $1 is in the system Applications folder or an app bundle; refusing." >&2
-            exit 2 ;;
-    esac
-}
+source scripts/debug-paths.sh
 
 identity_args=(-p codesigning)
 sign_args=(--force --deep)
@@ -101,7 +93,7 @@ if [[ -n "$OUT_DIR" ]]; then
         exit 2
     fi
     while [[ "$OUT_DIR" == */ ]]; do OUT_DIR="${OUT_DIR%/}"; done
-    refuse_system_or_bundle "$OUT_DIR" "output folder"
+    check_export_path "$OUT_DIR"
     if [[ -e "$OUT_DIR" || -L "$OUT_DIR" ]]; then
         echo "error: choose a new output folder, not an existing path or symlink." >&2
         exit 2
@@ -117,11 +109,7 @@ if [[ -n "$OUT_DIR" ]]; then
     fi
     OUT_PARENT="$parent"
     OUT_DIR="${parent%/}/${OUT_DIR##*/}"
-    refuse_system_or_bundle "$OUT_DIR" "physical output folder"
-    if [[ "$parent" -ef "$HOME" && "$(basename "$OUT_DIR" | tr '[:upper:]' '[:lower:]')" == applications ]]; then
-        echo "error: refusing to create HOME/Applications." >&2
-        exit 2
-    fi
+    check_export_path "$OUT_DIR"
     while [[ -n "$parent" ]]; do
         if [[ "$parent" -ef /Applications || "$parent" -ef "$HOME/Applications" ]]; then
             echo "error: refusing to export into Applications." >&2
@@ -182,7 +170,8 @@ DEBUG_ID="com.dragonapp.clipmenu-2.debug"
 # leaves no ad-hoc .app behind; the EXIT trap removes the staging folder either way.
 if [[ -n "$OUT_DIR" ]]; then
     # Reserve the destination and stage on its volume so publishing is a rename.
-    if [[ "$(cd -P "$OUT_PARENT" && pwd -P)" != "$OUT_PARENT" ]]; then
+    current_parent="$(cd -P "$OUT_PARENT" && pwd -P)"
+    if [[ "$current_parent" != "$OUT_PARENT" ]]; then
         echo "error: output parent changed during the build." >&2
         exit 2
     fi
@@ -276,7 +265,8 @@ if [[ -n "$OUT_DIR" ]]; then
     mv "$APP" "$SIGNED"
     ditto -c -k --keepParent "$SIGNED" "$STAGE/$APP_NAME.zip"
     SHA256="$(shasum -a 256 < "$SIGNED/Contents/MacOS/ClipMenu")"
-    CDHASH="$(codesign -d --verbose=4 "$SIGNED" 2>&1 | grep '^CDHash=')"
+    signature="$(codesign -d --verbose=4 "$SIGNED" 2>&1)"
+    CDHASH="$(grep '^CDHash=' <<<"$signature")"
     mv "$SIGNED" "$STAGE/$APP_NAME.zip" "$OUT_DIR/"
     printf 'App: %s\nZip: %s\nSHA256(Contents/MacOS/ClipMenu)=%s\n%s\n' \
         "$OUT_DIR/$APP_NAME.app" "$OUT_DIR/$APP_NAME.zip" "${SHA256%% *}" "$CDHASH"
@@ -297,7 +287,7 @@ fi
 # Resolve HOME and the install folder to real paths before anything is stopped or deleted,
 # and refuse the system Applications folder (under either of its names), anywhere under it,
 # and anywhere inside an app bundle. The volume is usually case-insensitive and pwd -P keeps
-# the caller's spelling (/applications), so compare lowercased paths. HOME is checked before
+# the caller's spelling (/applications), so compare case-insensitively. HOME is checked before
 # the mkdir, so a refused place never gets a folder created in it.
 REAL_HOME="$HOME"
 INSTALL_DIR="$REAL_HOME/Applications"
