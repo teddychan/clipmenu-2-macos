@@ -35,7 +35,7 @@ mkdir -m 700 "$out"
 cp "$zip" "$out/payload.zip"
 cp "$runner" "$out/run.sh"
 for name in payload.zip run.sh; do
-    digest=$(shasum -a 256 < "$out/$name")
+    digest=$(/sbin/sha256sum < "$out/$name")
     printf '%s  %s\n' "${digest:0:64}" "$name"
 done > "$out/SHA256SUMS"
 printf '%s\n' "$out"
