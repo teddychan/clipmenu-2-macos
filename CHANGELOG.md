@@ -4,6 +4,11 @@ Changes in each version of ClipMenu. Each entry is also that version's tag messa
 of its GitHub Release. The in-app What's New pane shows a separate, translated text from
 `App/Sources/ClipMenu/WhatsNewConfig.swift`.
 
+## 2.24.6 (2026-12-14)
+
+Opening ClipMenu Settings no longer cancels a Launch on Login request while it awaits
+approval in System Settings. ClipMenu now uses DragonKit 4.6.0.
+
 ## 2.24.5 (2026-12-09)
 
 A maintenance release. ClipMenu 2 works the same as before. The Settings window code now builds

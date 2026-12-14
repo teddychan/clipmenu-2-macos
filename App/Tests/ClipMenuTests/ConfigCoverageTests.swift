@@ -111,17 +111,17 @@ import DragonKit
 
     @Test func contentHasDateAndSummary() {
         let content = WhatsNewConfig.content
-        #expect(content.date == "2026-12-09")
+        #expect(content.date == "2026-12-14")
         #expect(!content.summary.isEmpty)
     }
 
     /// Pinned per release alongside the WhatsNewConfig copy itself — the section shape IS the claim,
     /// so updating the notes has to update this, which is the point. The release gate checks that
     /// the notes CHANGED; this checks that they changed to what was meant.
-    @Test func contentIsChangedOnly() {
+    @Test func contentListsOneFixAndOneChange() {
         let sections = WhatsNewConfig.content.sections
-        #expect(sections.map(\.kind) == [.changed])
-        #expect(sections.map(\.entries.count) == [1])
+        #expect(sections.map(\.kind) == [.fixed, .changed])
+        #expect(sections.map(\.entries.count) == [1, 1])
         for entry in sections.flatMap(\.entries) {
             #expect(!entry.isEmpty)
         }

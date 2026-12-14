@@ -309,9 +309,10 @@
 /* What's New (2.20.8) */
 "Finder's Get Info panel now shows ClipMenu's copyright, the same line the About pane shows." = "В окне «Свойства» Finder теперь отображаются авторские права ClipMenu — та же строка, что и в разделе «О программе».";
 
-/* What's New (2.21.1) */
-"app.whatsNew.summary" = "Обновление для обслуживания.";
-"app.whatsNew.changed1" = "Код окна настроек обновлён для новой версии Swift. ClipMenu работает как прежде.";
+/* What's New (2.24.6) */
+"app.whatsNew.summary" = "Пока вы не подтвердили запрос, опция «Запускать при входе в систему» остаётся включённой.";
+"app.whatsNew.fixed1" = "Теперь можно открыть настройки ClipMenu, не отменяя запрос, который ждёт подтверждения в Системных настройках.";
+"app.whatsNew.changed1" = "Теперь ClipMenu использует DragonKit 4.6.0.";
 
 "All settings, including language and shortcuts" = "Все настройки, включая язык и сочетания клавиш";
 "Snippets and folders" = "Фрагменты и папки";
