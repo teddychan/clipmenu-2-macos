@@ -65,10 +65,13 @@ struct GeneralPreferencesPaneTests {
     ]
 
     #if DEBUG
-    @Test func debugPendingLoginShowsOnFromAnOffPreference() throws {
-        try withPreservedDefaults([PreferenceKeys.loginItem]) {
+    @Test(arguments: [false, true])
+    func debugPendingLoginShowsOnFromAnOffPreference(useDefaults: Bool) throws {
+        try withPreservedDefaults([PreferenceKeys.loginItem, "DebugPendingLogin"]) {
             UserDefaults.standard.set(false, forKey: PreferenceKeys.loginItem)
-            let view = GeneralPreferencesView(arguments: ["ClipMenu", "--debug-pending-login"])
+            UserDefaults.standard.set(useDefaults, forKey: "DebugPendingLogin")
+            let arguments = useDefaults ? ["ClipMenu"] : ["ClipMenu", "--debug-pending-login"]
+            let view = GeneralPreferencesView(arguments: arguments)
             #expect(view.loginStatus() == .requiresApproval)
             view.syncLoginItem()
             let toggle = try view.inspect().find(ViewType.Toggle.self, containing: L("Launch on Login"))

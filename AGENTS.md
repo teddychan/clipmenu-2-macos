@@ -14,7 +14,21 @@ ClipMenu 2: a macOS clipboard-history menu-bar app, built as a SwiftPM package u
 
 ### Debug test hooks
 
-With ClipMenu 2 Debug closed, run `open -n ~/Applications/"ClipMenu 2 Debug.app" --args --debug-pending-login`. Open Settings → General. Launch on Login should be on, even if the stored preference was off. Each time the pane opens, it reads `requiresApproval`. Toggling updates the Debug preference without changing the macOS login item. Relaunch without the argument to read the real status. Release builds omit this hook.
+With ClipMenu 2 Debug closed, run `open -n ~/Applications/"ClipMenu 2 Debug.app" --args --debug-pending-login`. For a normal launch without arguments, run this first:
+
+```sh
+defaults write com.dragonapp.clipmenu-2.debug DebugPendingLogin -bool YES
+```
+
+Open Settings → General. Launch on Login should be on, even if the stored preference was off. Each time the pane opens, it reads `requiresApproval`. Toggling updates the Debug preference without changing the macOS login item.
+
+If you set the key, quit Debug after testing and remove it:
+
+```sh
+defaults delete com.dragonapp.clipmenu-2.debug DebugPendingLogin
+```
+
+Relaunch without the argument or key to read the real status. Release builds omit this hook.
 
 ### DragonKit
 

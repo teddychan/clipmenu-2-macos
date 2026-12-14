@@ -31,7 +31,7 @@ private extension Binding where Value == Int {
 extension GeneralPreferencesView {
     init(arguments: [String]) {
         self.init()
-        if arguments.contains("--debug-pending-login") {
+        if arguments.contains("--debug-pending-login") || UserDefaults.standard.bool(forKey: "DebugPendingLogin") {
             loginStatus = { .requiresApproval }
             setLoginEnabled = { _ in }
         }
