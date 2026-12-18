@@ -2,6 +2,10 @@
 set -euo pipefail
 umask 077
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C
+# SHA-1 of the shared self-signed "ClipMenu Dev" leaf certificate, read from the host's
+# login keychain (security find-identity -p codesigning) and matching SIGN_IDENTITY_SHA1 in
+# run-debug.sh. It is public, not a secret. A new ClipMenu Dev identity needs this changed.
+SIGNER_SHA1=975B9679A2F7EB512FE55179AEDC160C2008BA8D
 start=$(perl -MTime::HiRes=time -e 'print int(time() / 0.001)')
 result=${1-}
 label=${2-}
@@ -133,6 +137,9 @@ version=$(plutil -extract CFBundleShortVersionString raw "$plist")
 build=$(plutil -extract CFBundleVersion raw "$plist")
 reason="signature verification failed"
 codesign --verify --strict --deep "$app"
+# A valid signature says nothing about who signed: pin the Debug identifier and signer.
+reason="signer is not ClipMenu Dev"
+codesign --verify --strict -R="identifier \"com.dragonapp.clipmenu-2.debug\" and certificate leaf = H\"$SIGNER_SHA1\"" "$app"
 if [[ $mode == stage ]]; then
     touch "$lane/.staged"
     status=staged

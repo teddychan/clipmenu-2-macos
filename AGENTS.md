@@ -40,6 +40,8 @@ The script requires the pinned ClipMenu Dev identity in the host's login keychai
 
 The host tests cover staging only. Run and verify `guest-run.sh` (staged as `run.sh`) only inside the guest VM, including dry runs. Check archive extraction, path and label refusals, disk detachment and the result report there.
 
+The guest needs `/usr/bin/perl` (with its bundled JSON::PP), which writes `result.json`. `SHA256SUMS` proves the payload arrived intact, not who made it. Origin comes from the signer pin: in both modes `guest-run.sh` requires identifier `com.dragonapp.clipmenu-2.debug` and the ClipMenu Dev leaf certificate by its SHA-1 (`SIGNER_SHA1`, the same value as `SIGN_IDENTITY_SHA1` in `run-debug.sh`), and reports `signer is not ClipMenu Dev` otherwise. A new ClipMenu Dev identity needs that constant changed in both scripts.
+
 1. On the host, complete the build-only steps above. Use the exported zip and a new absolute staging folder for each lane.
 
 2. On the host, stage the zip and runner. Check that the command prints the folder and both SHA-256 digests.
