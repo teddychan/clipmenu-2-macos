@@ -4,6 +4,7 @@ import fcntl
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import unittest
@@ -129,6 +130,21 @@ class GuestPayloadStaging(unittest.TestCase):
         self.assertEqual(proc.returncode, 2, proc.stderr)
         self.assertIn("exceeds 2 GiB", proc.stderr)
         self.assertFalse((self.root / "laneA").exists())
+
+
+class GuestSignerMatchesDebugSigner(unittest.TestCase):
+    """Reads both scripts as text; never runs them."""
+
+    def assignment(self, name, pattern):
+        matches = re.findall(pattern, (SCRIPTS / name).read_text(), re.MULTILINE)
+        self.assertEqual(len(matches), 1, name)
+        self.assertRegex(matches[0], r"\A[0-9A-F]{40}\Z")
+        return matches[0]
+
+    def test_signer_sha1_matches(self):
+        guest = self.assignment("guest-run.sh", r'^SIGNER_SHA1="?([^"\s]*)"?\s*$')
+        debug = self.assignment("run-debug.sh", r'^\s*SIGN_IDENTITY_SHA1="?([^"\s]*)"?\s*$')
+        self.assertEqual(guest, debug)
 
 
 if __name__ == "__main__":
