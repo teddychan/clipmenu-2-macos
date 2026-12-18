@@ -98,8 +98,8 @@ import Testing
         let root = name + ".app/"
         #expect(entries.allSatisfy { $0.hasPrefix(root) || $0.hasPrefix("__MACOSX/") })
         for file in ["Info.plist", "MacOS/ClipMenu", "_CodeSignature/CodeResources", "Resources/AppIcon.icns",
-                     "Resources/ClipMenu_ClipMenu.bundle/MenuBarIcon.pdf",
-                     "Resources/DragonKit_DragonKit.bundle/en.lproj/DragonKit.strings",
+                     "Resources/ClipMenu_ClipMenu.bundle/Contents/Resources/MenuBarIcon.pdf",
+                     "Resources/DragonKit_DragonKit.bundle/Contents/Resources/en.lproj/DragonKit.strings",
                      "Frameworks/Sparkle.framework/Versions/B/Sparkle"] {
             let archived = try output("/usr/bin/unzip", ["-p", zip, root + "Contents/" + file])
             let original = try Data(contentsOf: contents.appending(path: file))
