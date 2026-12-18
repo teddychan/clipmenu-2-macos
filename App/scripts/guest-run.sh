@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C
 # SHA-1 of the shared self-signed "ClipMenu Dev" leaf certificate, read from the host's
-# login keychain (security find-identity -p codesigning) and matching SIGN_IDENTITY_SHA1 in
+# login keychain's code-signing identity listing and matching SIGN_IDENTITY_SHA1 in
 # run-debug.sh. It is public, not a secret. A new ClipMenu Dev identity needs this changed.
 SIGNER_SHA1=975B9679A2F7EB512FE55179AEDC160C2008BA8D
 start=$(perl -MTime::HiRes=time -e 'print int(time() / 0.001)')
