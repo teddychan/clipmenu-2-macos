@@ -43,11 +43,22 @@ import Testing
         process.executableURL = URL(filePath: executable)
         process.arguments = arguments
         let pipe = Pipe()
+        let errorPipe = Pipe()
         process.standardOutput = pipe
+        process.standardError = errorPipe
         try process.run()
+        // Drain standard error on another thread so a full pipe never blocks the child.
+        nonisolated(unsafe) var errorData = Data()
+        let done = DispatchSemaphore(value: 0)
+        Thread {
+            errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
+            done.signal()
+        }.start()
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        done.wait()
         process.waitUntilExit()
-        try #require(process.terminationStatus == 0, "\(executable) failed")
+        let error = String(decoding: errorData, as: UTF8.self)
+        try #require(process.terminationStatus == 0, "\(executable) \(arguments) failed: \(error)")
         return data
     }
 
@@ -77,8 +88,9 @@ import Testing
         #expect(built["CFBundleVersion"] as? String == String(decoding: count, as: UTF8.self).trimmingCharacters(in: .newlines))
         #expect(built["DragonCommitDate"] as? String == String(decoding: date, as: UTF8.self).trimmingCharacters(in: .newlines))
 
-        let requirement = #"certificate leaf = H"975B9679A2F7EB512FE55179AEDC160C2008BA8D""#
-        _ = try output("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R", requirement, bundle.path])
+        // codesign reads a separate -R argument as a file path; inline text must follow "-R=".
+        let requirement = #"identifier "com.dragonapp.clipmenu-2.debug" and certificate leaf = H"975B9679A2F7EB512FE55179AEDC160C2008BA8D""#
+        _ = try output("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R=" + requirement, bundle.path])
         let zip = folder.appending(path: name + ".zip").path
         _ = try output("/usr/bin/unzip", ["-tq", zip])
         let listing = try output("/usr/bin/unzip", ["-Z1", zip])
