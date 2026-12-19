@@ -310,10 +310,9 @@
 /* What's New (2.20.8) */
 "Finder's Get Info panel now shows ClipMenu's copyright, the same line the About pane shows." = "Finder 的「顯示簡介」現在會顯示 ClipMenu 的版權聲明，與關於面板中的一行相同。";
 
-/* What's New (2.24.6) */
-"app.whatsNew.summary" = "等待核准時，「登入時啟動」會保持開啟。";
-"app.whatsNew.fixed1" = "在「系統設定」中核准要求前，打開 ClipMenu 設定不會再取消該要求。";
-"app.whatsNew.changed1" = "ClipMenu 現已採用 DragonKit 4.6.0。";
+/* What's New (2.24.7) */
+"app.whatsNew.summary" = "維護更新。";
+"app.whatsNew.changed1" = "增加了內部自動化測試和建置檢查。ClipMenu 的使用方式與之前相同。";
 
 "All settings, including language and shortcuts" = "所有設定，包括語言和快捷鍵";
 "Snippets and folders" = "片段和資料夾";

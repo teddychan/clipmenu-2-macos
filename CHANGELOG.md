@@ -4,6 +4,11 @@ Changes in each version of ClipMenu. Each entry is also that version's tag messa
 of its GitHub Release. The in-app What's New pane shows a separate, translated text from
 `App/Sources/ClipMenu/WhatsNewConfig.swift`.
 
+## 2.24.7 (2026-12-19)
+
+A maintenance release with no visible changes. This version adds more automated tests and
+build checks behind the scenes.
+
 ## 2.24.6 (2026-12-14)
 
 Opening ClipMenu Settings no longer cancels a Launch on Login request while it awaits
