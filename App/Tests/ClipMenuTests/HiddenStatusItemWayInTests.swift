@@ -337,6 +337,66 @@ struct HiddenStatusItemWayInTests {
         #expect(!h.controller.isVisible)
     }
 
+    /// The window's edge: only a hide strictly inside `rapidRetryWindow` of
+    /// the last automatic reveal is rapid. One exactly at the window, or later,
+    /// starts the count again and is answered.
+    @Test(arguments: [
+        (MenuHotKeyBindings.rapidRetryWindow - 0.001, false),
+        (MenuHotKeyBindings.rapidRetryWindow, true),
+        (MenuHotKeyBindings.rapidRetryWindow + 0.001, true),
+    ])
+    func aHideAtTheWindowsEdgeAfterTheRetryLimit(after seconds: TimeInterval, answered: Bool) {
+        let h = Self.revealingOnEveryHide()
+        hideAfterEveryReveal(h, times: 50)
+        #expect(!h.controller.isVisible)
+
+        h.clock.advance(by: seconds)
+        h.item?.isVisible = true
+        h.item?.userHides()
+        #expect(h.controller.isVisible == answered)
+    }
+
+    // MARK: Sleep (review round 4)
+
+    // The production clock counts time asleep (`secondsIncludingSleep`), so a
+    // night's sleep is modelled here as the clock simply moving on.
+
+    /// A burst that reached the limit with the icon left visible, then the Mac
+    /// sleeps for hours; a hide just after wake is not rapid and is answered.
+    @Test func aHideAfterSleepFollowingABurstAtTheLimitIsAnswered() {
+        let h = Self.revealingOnEveryHide()
+        for _ in 0..<MenuHotKeyBindings.automaticRevealLimit { h.item?.userHides() }
+        #expect(h.controller.isVisible)   // the last reveal took
+
+        h.clock.advance(by: 8 * 60 * 60)  // asleep overnight
+        h.item?.userHides()
+        #expect(h.controller.isVisible)
+    }
+
+    /// A burst that ended at the limit with the icon hidden stays hidden across
+    /// sleep: no hide arrives, so nothing reveals it (the designed stop). Once
+    /// the icon comes back after wake, its next hide is answered.
+    @Test func aBurstStoppedAtTheLimitStaysStoppedAcrossSleepUntilTheIconReturns() {
+        let h = Self.revealingOnEveryHide()
+        hideAfterEveryReveal(h, times: 50)
+        let reveals = h.item?.reveals ?? 0
+
+        h.clock.advance(by: 8 * 60 * 60)
+        #expect(!h.controller.isVisible)
+        #expect(h.item?.reveals == reveals)
+
+        h.item?.isVisible = true
+        h.item?.userHides()
+        #expect(h.controller.isVisible)
+    }
+
+    /// The default clock is the one that counts time asleep: never behind
+    /// awake-time uptime, which stops while the Mac sleeps.
+    @Test func theDefaultClockCountsTimeAsleep() {
+        let awake = ProcessInfo.processInfo.systemUptime
+        #expect(MenuHotKeyBindings.secondsIncludingSleep() >= awake)
+    }
+
     // MARK: General pane
 
     @Test func choosingShowRevealsAHiddenItem() {

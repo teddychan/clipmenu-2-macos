@@ -126,11 +126,13 @@ final class MenuHotKeyBindings {
     /// can't loop forever.
     static let automaticRevealLimit = 3
     /// Seconds after the last automatic reveal within which a hide counts as
-    /// part of the same burst.
-    static let rapidRetryWindow: TimeInterval = 10
+    /// part of the same burst: only a hide strictly inside it is rapid. One
+    /// arriving exactly this long after, or later, starts the count again.
+    /// Measured on `now`, which counts time asleep (`secondsIncludingSleep`).
+    nonisolated static let rapidRetryWindow: TimeInterval = 10
     /// Reveals made in answer to a hide since the last reset (launch or
     /// restore, the end of a recording, choosing Show, Main getting a combo,
-    /// or a hide more than `rapidRetryWindow` after the last such reveal).
+    /// or a hide `rapidRetryWindow` or more after the last such reveal).
     @ObservationIgnored private var automaticReveals = 0
     /// When the last reveal answering a hide was made, on `now`.
     @ObservationIgnored private var lastAutomaticReveal: TimeInterval?
@@ -144,10 +146,20 @@ final class MenuHotKeyBindings {
         case iconFirst
     }
 
-    /// `now`: a monotonic clock in seconds (system uptime), injected so tests
-    /// can space hides apart without sleeping.
+    /// Seconds since boot on a monotonic clock that keeps running while the Mac
+    /// sleeps (`CLOCK_MONOTONIC_RAW`). Time asleep counts as time the icon
+    /// stayed visible: a hide just after wake follows hours of the icon being
+    /// there, so it is not rapid. Awake-time uptime (`systemUptime`) would stop
+    /// during sleep and treat that hide as part of a burst from before it,
+    /// leaving the icon hidden if the burst had reached the limit.
+    nonisolated static func secondsIncludingSleep() -> TimeInterval {
+        TimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000
+    }
+
+    /// `now`: a monotonic clock in seconds (`secondsIncludingSleep`), injected
+    /// so tests can space hides apart without sleeping.
     init(registrar: MenuHotKeyRegistrar, defaults: UserDefaults = .standard, wayIn: WayInGateway = .unavailable,
-         now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+         now: @escaping () -> TimeInterval = MenuHotKeyBindings.secondsIncludingSleep) {
         self.registrar = registrar
         self.defaults = defaults
         self.wayIn = wayIn
@@ -301,11 +313,11 @@ final class MenuHotKeyBindings {
     private func revealIcon(answeringAHide: Bool) {
         if answeringAHide {
             // Only rapid retries are capped. The window is measured from the
-            // last automatic reveal, which only a reveal moves: a hide more
-            // than `rapidRetryWindow` after it (the icon stayed visible a
+            // last automatic reveal, which only a reveal moves: a hide
+            // `rapidRetryWindow` or more after it (the icon stayed visible a
             // while) starts the count again, while hides arriving faster
             // never reset it, so a fast hide-reveal loop still stops.
-            if let last = lastAutomaticReveal, now() - last > Self.rapidRetryWindow { automaticReveals = 0 }
+            if let last = lastAutomaticReveal, now() - last >= Self.rapidRetryWindow { automaticReveals = 0 }
             guard automaticReveals < Self.automaticRevealLimit else { return }
             automaticReveals += 1
             lastAutomaticReveal = now()
