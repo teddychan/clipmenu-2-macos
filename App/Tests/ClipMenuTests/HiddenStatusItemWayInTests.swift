@@ -390,11 +390,26 @@ struct HiddenStatusItemWayInTests {
         #expect(h.controller.isVisible)
     }
 
-    /// The default clock is the one that counts time asleep: never behind
-    /// awake-time uptime, which stops while the Mac sleeps.
+    /// The default clock is the one that counts time asleep: a reading sits
+    /// between two readings of the system's continuous clock (seconds since
+    /// boot, sleep included) taken before and after it. An awake-time uptime
+    /// clock falls behind the first reading by the time the Mac has slept
+    /// since boot, so it fails here on any Mac that has slept.
     @Test func theDefaultClockCountsTimeAsleep() {
-        let awake = ProcessInfo.processInfo.systemUptime
-        #expect(MenuHotKeyBindings.secondsIncludingSleep() >= awake)
+        var timebase = mach_timebase_info_data_t()
+        mach_timebase_info(&timebase)
+        func continuousSeconds() -> TimeInterval {
+            TimeInterval(mach_continuous_time()) * TimeInterval(timebase.numer)
+                / TimeInterval(timebase.denom) / 1_000_000_000
+        }
+        // The readings convert ticks to seconds separately, so allow a
+        // microsecond of rounding.
+        let rounding = 0.000_001
+        let before = continuousSeconds()
+        let reading = MenuHotKeyBindings.secondsIncludingSleep()
+        let after = continuousSeconds()
+        #expect(reading >= before - rounding)
+        #expect(reading <= after + rounding)
     }
 
     // MARK: General pane

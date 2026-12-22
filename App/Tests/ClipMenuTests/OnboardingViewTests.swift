@@ -274,5 +274,60 @@ extension ShortcutRecorderViewCoverageTests {
                 }
             }
         }
+
+        /// Step 5 stays open in an offscreen window (never ordered front)
+        /// while History is changed, cleared and set back: what the hosted
+        /// view draws changes each time with no reopening, and setting the
+        /// default back draws the first picture again.
+        @Test func aHostedStepFollowsTheHistoryShortcutWhileItStaysOpen() throws {
+            try withSavedStep {
+                try Kit.inLanguage(.en) {
+                    let harness = RecorderBindingsHarness(iconInstalled: true)
+                    let size = NSSize(width: 560, height: 652)
+                    let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10_000, y: -10_000), size: size),
+                                          styleMask: [.titled], backing: .buffered, defer: true)
+                    window.isReleasedWhenClosed = false
+                    defer { window.close() }
+                    let host = NSHostingView(rootView: doneStep(harness))
+                    window.contentView = host
+
+                    /// What the hosted view draws now, after the run loop turns.
+                    @MainActor func drawn() throws -> Data {
+                        for _ in 0..<5 {
+                            host.layoutSubtreeIfNeeded()
+                            window.displayIfNeeded()
+                            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                        }
+                        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                        host.cacheDisplay(in: host.bounds, to: bitmap)
+                        return try #require(bitmap.tiffRepresentation)
+                    }
+
+                    let withDefault = try drawn()
+                    let again = try drawn()
+                    #expect(again == withDefault, "a settled step draws the same picture twice")
+
+                    let optionCommandH = HotKeyCenter.Combo(keyCode: UInt32(kVK_ANSI_H),
+                                                            modifiers: UInt32(cmdKey | optionKey))
+                    #expect(harness.bindings.rebind(.history, to: optionCommandH) == .bound)
+                    let rebound = try drawn()
+                    #expect(rebound != withDefault)
+                    let reboundTexts = try texts(doneStep(harness))
+                    #expect(showsKeyCaps(["⌥", "⌘", "H"], in: reboundTexts))
+
+                    #expect(harness.bindings.clear(.history) == .cleared)
+                    let cleared = try drawn()
+                    #expect(cleared != rebound)
+                    #expect(cleared != withDefault)
+                    let clearedTexts = try texts(doneStep(harness))
+                    #expect(clearedTexts.contains("Record Shortcut"))
+
+                    let historyDefault = MainMenuController.MenuHotKey.history.defaultCombo
+                    #expect(harness.bindings.rebind(.history, to: historyDefault) == .bound)
+                    let backToDefault = try drawn()
+                    #expect(backToDefault == withDefault)
+                }
+            }
+        }
     }
 }
