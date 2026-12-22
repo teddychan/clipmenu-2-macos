@@ -84,7 +84,8 @@ struct OnboardingView: View {
     @ObservedObject var permissions: OnboardingPermissions
     /// Reached the end / user dismissed → mark complete and close.
     let onFinish: () -> Void
-    /// The bindings step 4's recorders follow. nil: the app's live ones.
+    /// The bindings step 4's recorders and step 5's shortcut follow. nil: the
+    /// app's live ones.
     var hotKeyBindings: MenuHotKeyBindings? = nil
 
     private var steps: [OnboardingStep] { OnboardingStep.allCases }
@@ -114,7 +115,7 @@ struct OnboardingView: View {
         case .permissions: PermissionsStep(permissions: permissions)
         case .history:     HistoryStep()
         case .features:    FeaturesStep(bindings: hotKeyBindings)
-        case .done:        DoneStep()
+        case .done:        DoneStep(bindings: hotKeyBindings)
         }
     }
 
@@ -448,6 +449,15 @@ private struct FeaturesStep: View {
 // MARK: - Step 5: You're all set
 
 private struct DoneStep: View {
+    /// nil: the app's live bindings.
+    var bindings: MenuHotKeyBindings?
+
+    /// The History menu shortcut as it is now, nil when cleared. A read
+    /// through the observed revision, so the step follows changes.
+    private var historyCombo: HotKeyCenter.Combo? {
+        (bindings ?? MainMenuController.shared.hotKeyBindings).currentCombo(for: .history)
+    }
+
     var body: some View {
         VStack(spacing: 20) {
             StepHeader(symbol: "checkmark.circle.fill", symbolColor: .green,
@@ -455,8 +465,17 @@ private struct DoneStep: View {
                        subtitle: L("ClipMenu 2 is live in your menu bar."))
             Card {
                 VStack(spacing: 12) {
-                    HStack(spacing: 6) {
-                        KeyCap(text: "⌘"); KeyCap(text: "⌃"); KeyCap(text: "V")
+                    if let historyCombo {
+                        HStack(spacing: 6) {
+                            ForEach(Array(KeyComboFormatter.keyCaps(for: historyCombo).enumerated()), id: \.offset) {
+                                KeyCap(text: $0.element)
+                            }
+                        }
+                    } else {
+                        // Cleared: what the recorder shows for it in step 4.
+                        Text(L("Record Shortcut"))
+                            .font(.system(size: 13, weight: .medium)).foregroundStyle(OB.hint)
+                            .padding(.vertical, 3)
                     }
                     Text(L("Open your clipboard history anytime."))
                         .font(.system(size: 14)).foregroundStyle(Color(white: 0.82))

@@ -26,15 +26,20 @@ enum KeyComboFormatter {
         return mask
     }
 
-    /// Human-readable combo, e.g. "⌘⇧V". Modifier glyph order matches macOS.
+    /// Human-readable combo, e.g. "⇧⌘V". Modifier glyph order matches macOS.
     static func displayString(for combo: HotKeyCenter.Combo) -> String {
-        var s = ""
-        if combo.modifiers & UInt32(controlKey) != 0 { s += "⌃" }
-        if combo.modifiers & UInt32(optionKey)  != 0 { s += "⌥" }
-        if combo.modifiers & UInt32(shiftKey)   != 0 { s += "⇧" }
-        if combo.modifiers & UInt32(cmdKey)     != 0 { s += "⌘" }
-        s += keyString(forKeyCode: combo.keyCode) ?? "?"
-        return s
+        keyCaps(for: combo).joined()
+    }
+
+    /// The combo as separate keys in display order, e.g. ["⇧", "⌘", "V"].
+    static func keyCaps(for combo: HotKeyCenter.Combo) -> [String] {
+        var caps: [String] = []
+        if combo.modifiers & UInt32(controlKey) != 0 { caps.append("⌃") }
+        if combo.modifiers & UInt32(optionKey)  != 0 { caps.append("⌥") }
+        if combo.modifiers & UInt32(shiftKey)   != 0 { caps.append("⇧") }
+        if combo.modifiers & UInt32(cmdKey)     != 0 { caps.append("⌘") }
+        caps.append(keyString(forKeyCode: combo.keyCode) ?? "?")
+        return caps
     }
 
     /// Key character for a virtual key code via the current keyboard layout.

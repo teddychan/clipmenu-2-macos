@@ -1,5 +1,6 @@
 import Testing
 import SwiftUI
+import Carbon.HIToolbox
 import ViewInspector
 import DragonKit
 @testable import ClipMenu
@@ -166,25 +167,8 @@ import DragonKit
             text: L("Click a shortcut to change it. Press Delete while recording to clear it."))) == nil)
     }
 
-    // MARK: Done (step 5)
-
-    @Test func doneShowsCompletionShortcutAndFinishButton() throws {
-        let saved = snapshot(); defer { restore(saved) }
-        let sut = wizard(on: .done)
-
-        _ = try sut.inspect().find(text: L("You're all set"))
-        _ = try sut.inspect().find(text: L("ClipMenu 2 is live in your menu bar."))
-        _ = try sut.inspect().find(text: L("Open your clipboard history anytime."))
-        // The paste-history key combo, rendered as three keycaps.
-        _ = try sut.inspect().find(text: "⌘")
-        _ = try sut.inspect().find(text: "⌃")
-        _ = try sut.inspect().find(text: "V")
-        #expect(try hasSymbol(sut, "checkmark.circle.fill"))
-        // Last step's footer primary finishes the wizard.
-        _ = try sut.inspect().find(button: L("Open ClipMenu 2"))
-    }
-
     // MARK: Footer shared across steps
+    // (Step 5, which reads the keyboard layout, is tested in OnboardingDoneStepTests below.)
 
     @Test func footerPrimaryTitleForDeterministicSteps() throws {
         let saved = snapshot(); defer { restore(saved) }
@@ -193,14 +177,11 @@ import DragonKit
             let sut = wizard(on: step)
             #expect((try? sut.inspect().find(button: L("Continue"))) != nil)
         }
-        // Done finishes → "Open ClipMenu 2".
-        let done = wizard(on: .done)
-        #expect((try? done.inspect().find(button: L("Open ClipMenu 2"))) != nil)
     }
 
     @Test func footerBackButtonEnabledPastWelcome() throws {
         let saved = snapshot(); defer { restore(saved) }
-        let sut = wizard(on: .done)
+        let sut = wizard(on: .history)
         let back = try sut.inspect().find(button: L("Back"))
         #expect(try back.isDisabled() == false)
     }
@@ -214,5 +195,84 @@ import DragonKit
         #expect(OnboardingStep.allCases == [.welcome, .permissions, .history, .features, .done])
         #expect(OnboardingStep.welcome.rawValue == 0)
         #expect(OnboardingStep.done.rawValue == 4)
+    }
+}
+
+// Step 5 ("You're all set") shows the History menu shortcut as it is now, read
+// from the injected bindings (PR 175 retest: it showed ⌃⌘V after History was
+// cleared in step 4). Its keycaps read the keyboard layout (TIS), so these are
+// nested in the `.serialized` ShortcutRecorderViewCoverageTests. Each test sets
+// and reads the step index synchronously on the main actor.
+extension ShortcutRecorderViewCoverageTests {
+
+    @Suite @MainActor struct OnboardingDoneStepTests {
+        typealias Kit = ShortcutRecorderTestKit
+
+        /// The wizard on step 5, following `harness`'s bindings.
+        private func doneStep(_ harness: RecorderBindingsHarness) -> OnboardingView {
+            UserDefaults.standard.set(OnboardingStep.done.rawValue, forKey: PreferenceKeys.onboardingStep)
+            return OnboardingView(permissions: OnboardingPermissions(), onFinish: {},
+                                  hotKeyBindings: harness.bindings)
+        }
+
+        private func texts(_ view: OnboardingView) throws -> [String] {
+            try view.inspect().findAll(ViewType.Text.self).map { try $0.string() }
+        }
+
+        /// True when `caps` appear in `texts` one after another, in order.
+        private func showsKeyCaps(_ caps: [String], in texts: [String]) -> Bool {
+            guard texts.count >= caps.count else { return false }
+            return (0...(texts.count - caps.count)).contains { Array(texts[$0..<($0 + caps.count)]) == caps }
+        }
+
+        private func withSavedStep(_ body: () throws -> Void) rethrows {
+            let saved = UserDefaults.standard.object(forKey: PreferenceKeys.onboardingStep)
+            defer { UserDefaults.standard.set(saved, forKey: PreferenceKeys.onboardingStep) }
+            try body()
+        }
+
+        @Test func showsCompletionTheHistoryShortcutAndFinishButton() throws {
+            try withSavedStep {
+                try Kit.inLanguage(.en) {
+                    let harness = RecorderBindingsHarness(iconInstalled: true)
+                    let sut = doneStep(harness)
+                    _ = try sut.inspect().find(text: "You're all set")
+                    _ = try sut.inspect().find(text: "ClipMenu 2 is live in your menu bar.")
+                    _ = try sut.inspect().find(text: "Open your clipboard history anytime.")
+                    // The History menu default ⌃⌘V, one keycap per glyph in macOS order.
+                    #expect(showsKeyCaps(["⌃", "⌘", "V"], in: try texts(sut)))
+                    #expect(!(try texts(sut)).contains("Record Shortcut"))
+                    _ = try sut.inspect().find(button: "Open ClipMenu 2")
+                    let back = try sut.inspect().find(button: "Back")
+                    #expect(try back.isDisabled() == false)
+                }
+            }
+        }
+
+        @Test func showsTheHistoryShortcutAsRebound() throws {
+            try withSavedStep {
+                let harness = RecorderBindingsHarness(iconInstalled: true)
+                let optionCommandH = HotKeyCenter.Combo(keyCode: UInt32(kVK_ANSI_H), modifiers: UInt32(cmdKey | optionKey))
+                #expect(harness.bindings.rebind(.history, to: optionCommandH) == .bound)
+                let shown = try texts(doneStep(harness))
+                #expect(showsKeyCaps(["⌥", "⌘", "H"], in: shown))
+                #expect(!shown.contains("⌃"))
+            }
+        }
+
+        @Test(arguments: [DragonLanguage.en, .zhHant])
+        func saysRecordShortcutWhenHistoryIsCleared(_ language: DragonLanguage) throws {
+            try withSavedStep {
+                try Kit.inLanguage(language) {
+                    let harness = RecorderBindingsHarness(iconInstalled: true)
+                    #expect(harness.bindings.clear(.history) == .cleared)
+                    let shown = try texts(doneStep(harness))
+                    #expect(!shown.contains("⌃") && !shown.contains("⌘") && !shown.contains("V"))
+                    #expect(shown.contains(language == .en ? "Record Shortcut" : "錄製快速鍵"))
+                    // The rest of the card stays.
+                    #expect(shown.contains(language == .en ? "Open your clipboard history anytime." : "隨時打開你的剪貼板記錄。"))
+                }
+            }
+        }
     }
 }
