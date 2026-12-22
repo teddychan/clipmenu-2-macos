@@ -139,9 +139,11 @@ struct GeneralPreferencesPaneTests {
             let d = UserDefaults.standard
             d.set(true, forKey: PreferenceKeys.loginItem)
             d.set(false, forKey: PreferenceKeys.saveHistoryOnQuit)
-            d.set(0, forKey: PreferenceKeys.showStatusItem)
+            // The icon picker reads the hot-key bindings' defaults.
+            let harness = RecorderBindingsHarness(iconInstalled: true)
+            harness.defaults.set(0, forKey: PreferenceKeys.showStatusItem)
 
-            let view = GeneralPreferencesView()
+            let view = GeneralPreferencesView(hotKeyBindings: harness.bindings)
             // .onAppear (which would reconcile loginItem with macOS)
             // does not fire under plain inspection, so the seeded value survives.
             let login = try view.inspect().find(ViewType.Toggle.self,
@@ -389,7 +391,8 @@ struct ActionTreeEditorPaneTests {
 @Suite(.serialized) @MainActor
 struct ShortcutsPreferencesPaneTests {
     @Test func threeRecorderRowsPresent() throws {
-        let view = ShortcutsPreferencesView()
+        let harness = RecorderBindingsHarness(iconInstalled: true)
+        let view = ShortcutsPreferencesView(bindings: harness.bindings)
         for label in [L("Main Menu:"), L("History Menu:"), L("Snippets Menu:")] {
             #expect(throws: Never.self) { try view.inspect().find(text: label) }
         }

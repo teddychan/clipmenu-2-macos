@@ -129,6 +129,27 @@ enum RecordingExit: CaseIterable, CustomStringConvertible {
     }
 }
 
+/// The three ways to activate the × (spec 7a).
+enum ClearButtonActivation: CaseIterable, CustomStringConvertible {
+    case click, space, accessibilityPress
+
+    var description: String {
+        switch self {
+        case .click: "click"
+        case .space: "space"
+        case .accessibilityPress: "accessibilityPress"
+        }
+    }
+
+    @MainActor func perform(on button: ShortcutClearButton) {
+        switch self {
+        case .click: ShortcutRecorderTestKit.click(button)
+        case .space: button.keyDown(with: ShortcutRecorderTestKit.key(kVK_Space, [], " "))
+        case .accessibilityPress: _ = button.accessibilityPerformPress()
+        }
+    }
+}
+
 private let shiftCmdV = HotKeyCenter.Combo(keyCode: UInt32(kVK_ANSI_V), modifiers: UInt32(cmdKey | shiftKey))
 
 extension ShortcutRecorderViewCoverageTests {
@@ -350,17 +371,10 @@ extension ShortcutRecorderViewCoverageTests {
 
         // MARK: Activating the ×
 
-        enum Activation: CaseIterable { case click, space, accessibilityPress }
+        typealias Activation = ClearButtonActivation
 
         func activate(_ button: ShortcutClearButton, by activation: Activation) {
-            switch activation {
-            case .click:
-                Kit.click(button)
-            case .space:
-                button.keyDown(with: Kit.key(kVK_Space, [], " "))
-            case .accessibilityPress:
-                _ = button.accessibilityPerformPress()
-            }
+            activation.perform(on: button)
         }
 
         @Test(arguments: Activation.allCases)

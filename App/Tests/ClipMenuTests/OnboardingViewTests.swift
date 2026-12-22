@@ -142,6 +142,30 @@ import DragonKit
         #expect(try hasSymbol(sut, "slider.horizontal.3"))
     }
 
+    /// Step 4 uses the same recorder as Settings › Shortcuts (#174 spec 9),
+    /// set up for onboarding: its row labels and the 130 × 24 size. No footer
+    /// or Restore Defaults button there.
+    @Test func featuresUsesTheSharedRecorderAtItsOwnSize() throws {
+        let saved = snapshot(); defer { restore(saved) }
+        let sut = wizard(on: .features)
+
+        let recorders = try sut.inspect().findAll(ShortcutRecorder.self)
+        let configured = try recorders.map { try $0.actualView() }
+        #expect(configured.map(\.hotKey) == [.history, .main, .snippets])
+        #expect(configured.allSatisfy { $0.placement == .onboarding })
+        for recorder in recorders {
+            let frame = try recorder.fixedFrame()
+            #expect(frame.width == 130 && frame.height == 24)
+        }
+        // The visible row label is the recorder's accessibility label.
+        for hotKey in MainMenuController.MenuHotKey.allCases {
+            _ = try sut.inspect().find(text: ShortcutRecorderPlacement.onboarding.rowLabel(for: hotKey))
+        }
+        #expect((try? sut.inspect().find(button: L("Restore Defaults"))) == nil)
+        #expect((try? sut.inspect().find(
+            text: L("Click a shortcut to change it. Press Delete while recording to clear it."))) == nil)
+    }
+
     // MARK: Done (step 5)
 
     @Test func doneShowsCompletionShortcutAndFinishButton() throws {

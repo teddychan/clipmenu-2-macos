@@ -285,8 +285,12 @@ final class ShortcutRecorderControl: NSView {
         }
 
         let newCombo = HotKeyCenter.Combo(keyCode: UInt32(event.keyCode), modifiers: modifiers)
+        // Apply the capture before ending, so the hot-keys come back with it:
+        // a new Main combo that registers is the way in even when the old one
+        // can't come back, and the icon then stays as it is.
+        let outcome = onCapture?(newCombo) ?? .registrationFailed
         endRecording()
-        switch onCapture?(newCombo) ?? .registrationFailed {
+        switch outcome {
         case .bound:
             feedback = nil
             combo = newCombo
@@ -509,23 +513,67 @@ final class ShortcutClearButton: NSView {
     }
 }
 
+// MARK: - Where a recorder appears
+
+/// The two places a recorder appears. Each sets up its recorders the same way
+/// (one wiring function), differing only in the row label and the size.
+enum ShortcutRecorderPlacement: CaseIterable, CustomStringConvertible {
+    /// Settings › Shortcuts: "Main Menu:" rows, 150 × 24.
+    case settings
+    /// Onboarding step 4: "Main menu" rows, 130 × 24.
+    case onboarding
+
+    var description: String { self == .settings ? "settings" : "onboarding" }
+
+    var size: CGSize {
+        switch self {
+        case .settings: CGSize(width: 150, height: 24)
+        case .onboarding: CGSize(width: 130, height: 24)
+        }
+    }
+
+    /// The label the pane shows beside the row, also the recorder's
+    /// accessibility label.
+    @MainActor func rowLabel(for hotKey: MainMenuController.MenuHotKey) -> String {
+        switch self {
+        case .settings:
+            return ShortcutRecorderControl.rowLabel(for: hotKey)
+        case .onboarding:
+            switch hotKey {
+            case .main: return L("Main menu")
+            case .history: return L("History menu")
+            case .snippets: return L("Snippets menu")
+            }
+        }
+    }
+
+    /// A recorder for `hotKey` wired to `bindings`, as this pane shows it.
+    @MainActor func makeControl(for hotKey: MainMenuController.MenuHotKey,
+                                bindings: MenuHotKeyBindings) -> ShortcutRecorderControl {
+        let control = ShortcutRecorderControl(combo: nil)
+        control.setFrameSize(size)
+        control.wire(to: bindings, hotKey: hotKey, rowLabel: rowLabel(for: hotKey))
+        return control
+    }
+}
+
 // MARK: - SwiftUI wrapper
 
-/// The recorder for one menu hot-key, wired to the app's live bindings. Used by
-/// Settings › Shortcuts and onboarding step 4.
+/// The recorder for one menu hot-key, wired to the menu hot-key bindings
+/// (the app's live ones unless injected). Used by Settings › Shortcuts and
+/// onboarding step 4; give it `.frame` of `placement.size`.
 struct ShortcutRecorder: NSViewRepresentable {
     let hotKey: MainMenuController.MenuHotKey
-    /// The accessibility label; defaults to the row's label ("Main Menu").
-    var rowLabel: String? = nil
+    var placement: ShortcutRecorderPlacement = .settings
+    /// nil: `MainMenuController.shared.hotKeyBindings`.
+    var bindings: MenuHotKeyBindings? = nil
 
     func makeNSView(context: Context) -> ShortcutRecorderControl {
-        let view = ShortcutRecorderControl(combo: nil)
-        view.wire(to: MainMenuController.shared.hotKeyBindings, hotKey: hotKey, rowLabel: rowLabel)
-        return view
+        placement.makeControl(for: hotKey, bindings: bindings ?? MainMenuController.shared.hotKeyBindings)
     }
 
     func updateNSView(_ nsView: ShortcutRecorderControl, context: Context) {
-        nsView.accessibilityRowLabel = rowLabel ?? ShortcutRecorderControl.rowLabel(for: hotKey)
+        nsView.accessibilityRowLabel = placement.rowLabel(for: hotKey)
         nsView.refreshFromBindings()
     }
 }

@@ -28,16 +28,24 @@ final class RecorderFakeRegistrar: MenuHotKeyRegistrar {
 }
 
 /// Bindings on isolated defaults and a fake registrar, with a switchable
-/// menu-bar icon. Reusable from pane level tests (ticket 04).
+/// menu-bar icon. Installing the icon counts in `installs` and makes it
+/// present. Reusable from pane level tests.
 @MainActor
 final class RecorderBindingsHarness {
     let suite = "ShortcutRecorderWiringTests.\(UUID().uuidString)"
     let defaults: UserDefaults
     let registrar = RecorderFakeRegistrar()
     var iconInstalled: Bool
+    private(set) var installs = 0
     private(set) lazy var bindings = MenuHotKeyBindings(
         registrar: registrar, defaults: defaults,
-        wayIn: .init(isIconInstalled: { [unowned self] in iconInstalled }, installIcon: {}))
+        // Weak: a control still recording when a test ends reaches the
+        // bindings after the harness is gone.
+        wayIn: .init(isIconInstalled: { [weak self] in self?.iconInstalled ?? false },
+                     installIcon: { [weak self] in self?.installs += 1; self?.iconInstalled = true }))
+
+    /// The stored "Status Bar icon style": 0 None, 1 Show, nil never set.
+    var showStatusItem: Int? { defaults.object(forKey: PreferenceKeys.showStatusItem) as? Int }
 
     init(iconInstalled: Bool) {
         self.iconInstalled = iconInstalled

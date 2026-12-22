@@ -39,9 +39,44 @@ extension GeneralPreferencesView {
 }
 #endif
 
+/// The General pane's "Status Bar icon style" choice, routed through the
+/// menu hot-key bindings (#174). Show puts the icon in the menu bar at once.
+/// None is refused while the Main Menu hot-key isn't live; the picker then
+/// stays on Show and `showsRefusal` says why.
+@MainActor @Observable
+final class StatusIconStyleChoice {
+    @ObservationIgnored let bindings: MenuHotKeyBindings
+    /// Bumped on every refused None, so the picker re-renders back on Show
+    /// even when None was already refused once.
+    private var refusals = 0
+
+    init(bindings: MenuHotKeyBindings) { self.bindings = bindings }
+
+    /// The picker's tag: 1 Show, 0 None.
+    var selection: Int {
+        get { _ = refusals; return bindings.iconPreferenceShown ? 1 : 0 }
+        set {
+            if bindings.setIconPreferenceShown(newValue != 0) { refusals = 0 } else { refusals += 1 }
+        }
+    }
+
+    /// The reason caption: None was refused and Main still isn't live.
+    var showsRefusal: Bool { refusals > 0 && !bindings.canHideIcon }
+}
+
 struct GeneralPreferencesView: View {
-    var loginStatus: () -> LoginItem.Status = { LoginItem.status }
-    var setLoginEnabled: (Bool) -> Void = LoginItem.setEnabled
+    var loginStatus: () -> LoginItem.Status
+    var setLoginEnabled: (Bool) -> Void
+    @State private var iconStyle: StatusIconStyleChoice
+
+    init(loginStatus: @escaping () -> LoginItem.Status = { LoginItem.status },
+         setLoginEnabled: @escaping (Bool) -> Void = LoginItem.setEnabled,
+         hotKeyBindings: MenuHotKeyBindings? = nil) {
+        self.loginStatus = loginStatus
+        self.setLoginEnabled = setLoginEnabled
+        _iconStyle = State(initialValue: StatusIconStyleChoice(
+            bindings: hotKeyBindings ?? MainMenuController.shared.hotKeyBindings))
+    }
 
     // A pending request stays on until the user explicitly withdraws it.
     func syncLoginItem() {
@@ -56,13 +91,17 @@ struct GeneralPreferencesView: View {
         })
     }
 
+    private var iconStyleSelection: Binding<Int> {
+        let iconStyle = iconStyle
+        return Binding(get: { iconStyle.selection }, set: { iconStyle.selection = $0 })
+    }
+
     @AppStorage(PreferenceKeys.loginItem) private var loginItem = false
     @AppStorage(PreferenceKeys.inputPasteCommand) private var inputPasteCommand = true
     @AppStorage(PreferenceKeys.reorderClipsAfterPasting) private var reorderAfterPasting = true
     @AppStorage(PreferenceKeys.maxHistorySize) private var maxHistorySize = 20
     @AppStorage(PreferenceKeys.timeInterval) private var timeInterval = 0.75
     @AppStorage(PreferenceKeys.saveHistoryOnQuit) private var saveHistoryOnQuit = true
-    @AppStorage(PreferenceKeys.showStatusItem) private var showStatusItem = 1
     @State private var showExcludeSheet = false
     @State private var showAutoPasteInfo = false
     /// Pending "lowering the cap will delete N clips" confirmation: the count to
@@ -131,9 +170,13 @@ struct GeneralPreferencesView: View {
                 Toggle(L("Save clipboard history on quit"), isOn: $saveHistoryOnQuit)
             }
             DragonSection {
-                Picker(L("Status Bar icon style:"), selection: $showStatusItem) {
+                Picker(L("Status Bar icon style:"), selection: iconStyleSelection) {
                     Text(L("None")).tag(0)
                     Text(L("Show")).tag(1)
+                }
+                if iconStyle.showsRefusal {
+                    Text(L("The Main Menu shortcut is needed while the menu bar icon is set to None."))
+                        .foregroundStyle(.secondary)
                 }
             }
             DragonSection(LocalizedStringKey(L("Exclude Applications"))) {
@@ -381,20 +424,43 @@ struct ShortcutsPane: SettingsPane {
 }
 
 /// Shortcuts pane — three hot-key recorders (PrefsWindowController.m:556-613;
-/// labels from English.lproj/Preferences.strings:407-411, 488-489).
+/// labels from English.lproj/Preferences.strings:407-411, 488-489), a footer
+/// on clearing, the Main Menu guard caption and Restore Defaults (#174).
 struct ShortcutsPreferencesView: View {
+    var bindings: MenuHotKeyBindings = MainMenuController.shared.hotKeyBindings
+
     var body: some View {
         DragonForm {
-            LabeledContent(L("Main Menu:")) {
-                ShortcutRecorder(hotKey: .main).frame(width: 150, height: 24)
-            }
-            LabeledContent(L("History Menu:")) {
-                ShortcutRecorder(hotKey: .history).frame(width: 150, height: 24)
-            }
-            LabeledContent(L("Snippets Menu:")) {
-                ShortcutRecorder(hotKey: .snippets).frame(width: 150, height: 24)
+            DragonSection {
+                LabeledContent {
+                    recorder(.main)
+                } label: {
+                    Text(L("Main Menu:"))
+                    // Shown only under the guard; follows the icon live.
+                    if bindings.isMainRequired {
+                        Text(L("Needed while the menu bar icon is set to None."))
+                    }
+                }
+                LabeledContent(L("History Menu:")) { recorder(.history) }
+                LabeledContent(L("Snippets Menu:")) { recorder(.snippets) }
+            } footer: {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(L("Click a shortcut to change it. Press Delete while recording to clear it."))
+                        .foregroundStyle(.secondary)
+                    HStack {
+                        Spacer()
+                        Button(L("Restore Defaults")) { bindings.restoreDefaults() }
+                            .disabled(bindings.isAtDefaults)
+                    }
+                }
             }
         }
+    }
+
+    private func recorder(_ hotKey: MainMenuController.MenuHotKey) -> some View {
+        let placement = ShortcutRecorderPlacement.settings
+        return ShortcutRecorder(hotKey: hotKey, placement: placement, bindings: bindings)
+            .frame(width: placement.size.width, height: placement.size.height)
     }
 }
 

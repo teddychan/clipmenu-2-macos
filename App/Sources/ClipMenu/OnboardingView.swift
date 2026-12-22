@@ -397,11 +397,11 @@ private struct FeaturesStep: View {
             Text(L("Global shortcuts")).font(.system(size: 12)).foregroundStyle(OB.hint)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 2)
             Card {
-                shortcutRow(L("History menu"), .history)
+                shortcutRow(.history)
                 divider
-                shortcutRow(L("Main menu"), .main)
+                shortcutRow(.main)
                 divider
-                shortcutRow(L("Snippets menu"), .snippets)
+                shortcutRow(.snippets)
             }
             Spacer(minLength: 0)
         }
@@ -427,11 +427,15 @@ private struct FeaturesStep: View {
         .buttonStyle(.plain)
     }
 
-    private func shortcutRow(_ title: String, _ hotKey: MainMenuController.MenuHotKey) -> some View {
-        HStack {
-            Text(title).foregroundStyle(.white)
+    /// The same recorder as Settings › Shortcuts, with its × and keyboard
+    /// support; the visible title is also its accessibility label.
+    private func shortcutRow(_ hotKey: MainMenuController.MenuHotKey) -> some View {
+        let placement = ShortcutRecorderPlacement.onboarding
+        return HStack {
+            Text(placement.rowLabel(for: hotKey)).foregroundStyle(.white)
             Spacer()
-            ShortcutRecorder(hotKey: hotKey).frame(width: 130, height: 24)
+            ShortcutRecorder(hotKey: hotKey, placement: placement)
+                .frame(width: placement.size.width, height: placement.size.height)
         }
         .padding(.horizontal, 16).padding(.vertical, 11)
     }
