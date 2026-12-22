@@ -102,6 +102,7 @@ final class MenuHotKeyBindings {
 
     @ObservationIgnored private let registrar: MenuHotKeyRegistrar
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let now: () -> TimeInterval
     @ObservationIgnored var wayIn: WayInGateway
 
     /// Bumped on every change, so SwiftUI views reading bindings re-render.
@@ -116,13 +117,19 @@ final class MenuHotKeyBindings {
     /// Inside repairWayIn, so a reveal that hides the icon again can't recurse.
     @ObservationIgnored private var isRepairing = false
 
-    /// How many times in a row a hide may be answered by revealing the icon
-    /// again, so an icon that keeps hiding a moment after each reveal can't
-    /// loop forever.
+    /// How many times in a rapid burst a hide may be answered by revealing the
+    /// icon again, so an icon that keeps hiding a moment after each reveal
+    /// can't loop forever.
     static let automaticRevealLimit = 3
+    /// Seconds after the last automatic reveal within which a hide counts as
+    /// part of the same burst.
+    static let rapidRetryWindow: TimeInterval = 10
     /// Reveals made in answer to a hide since the last reset (launch or
-    /// restore, the end of a recording, choosing Show, Main getting a combo).
+    /// restore, the end of a recording, choosing Show, Main getting a combo,
+    /// or a hide more than `rapidRetryWindow` after the last such reveal).
     @ObservationIgnored private var automaticReveals = 0
+    /// When the last reveal answering a hide was made, on `now`.
+    @ObservationIgnored private var lastAutomaticReveal: TimeInterval?
 
     /// The order a way-in repair tries its two remedies in (spec #174).
     enum RepairOrder {
@@ -133,10 +140,14 @@ final class MenuHotKeyBindings {
         case iconFirst
     }
 
-    init(registrar: MenuHotKeyRegistrar, defaults: UserDefaults = .standard, wayIn: WayInGateway = .unavailable) {
+    /// `now`: a monotonic clock in seconds (system uptime), injected so tests
+    /// can space hides apart without sleeping.
+    init(registrar: MenuHotKeyRegistrar, defaults: UserDefaults = .standard, wayIn: WayInGateway = .unavailable,
+         now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.registrar = registrar
         self.defaults = defaults
         self.wayIn = wayIn
+        self.now = now
     }
 
     // MARK: Validation (pure)
@@ -255,7 +266,8 @@ final class MenuHotKeyBindings {
     /// stays truthful (Main required, clearing Main and None refused).
     ///
     /// `answeringAHide`: the repair answers the icon being hidden. Such reveals
-    /// count toward `automaticRevealLimit`; at the limit only Main is tried.
+    /// count toward `automaticRevealLimit`; at the limit only Main is tried
+    /// until `rapidRetryWindow` has passed since the last such reveal.
     private func repairWayIn(_ order: RepairOrder, answeringAHide: Bool = false) {
         guard !isRepairing, !hasWayIn else { return }
         isRepairing = true
@@ -284,8 +296,15 @@ final class MenuHotKeyBindings {
     /// change to General) is stored only once the icon is really visible.
     private func revealIcon(answeringAHide: Bool) {
         if answeringAHide {
+            // Only rapid retries are capped. The window is measured from the
+            // last automatic reveal, which only a reveal moves: a hide more
+            // than `rapidRetryWindow` after it (the icon stayed visible a
+            // while) starts the count again, while hides arriving faster
+            // never reset it, so a fast hide-reveal loop still stops.
+            if let last = lastAutomaticReveal, now() - last > Self.rapidRetryWindow { automaticReveals = 0 }
             guard automaticReveals < Self.automaticRevealLimit else { return }
             automaticReveals += 1
+            lastAutomaticReveal = now()
         }
         _ = wayIn.revealIcon()
         if wayIn.isIconVisible() { defaults.set(1, forKey: PreferenceKeys.showStatusItem) }

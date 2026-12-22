@@ -8,6 +8,13 @@ import AppKit
 // a real StatusItemController on fake items through the same `connect` call
 // App.swift makes, so no real status item is created.
 
+/// A clock the tests advance by hand, in seconds.
+@MainActor
+final class FakeClock {
+    var now: TimeInterval = 1_000
+    func advance(by seconds: TimeInterval) { now += seconds }
+}
+
 /// Bindings on isolated defaults and a fake registrar, wired to a
 /// StatusItemController on a fake status bar.
 @MainActor
@@ -16,13 +23,15 @@ final class StatusItemWayInHarness {
     let defaults: UserDefaults
     let registrar = FakeHotKeyRegistrar()
     let bar = FakeStatusBar()
+    let clock = FakeClock()
     let controller: StatusItemController
     let bindings: MenuHotKeyBindings
 
     init() {
         defaults = UserDefaults(suiteName: suite)!
         controller = bar.controller()
-        bindings = MenuHotKeyBindings(registrar: registrar, defaults: defaults)
+        let clock = clock
+        bindings = MenuHotKeyBindings(registrar: registrar, defaults: defaults, now: { clock.now })
         controller.connect(to: bindings, menu: { NSMenu() })
     }
 
@@ -274,6 +283,58 @@ struct HiddenStatusItemWayInTests {
         #expect(!h.controller.isVisible)
         #expect(h.registrar.held[.main] == HK.main)
         #expect(h.entry(.main) == nil)
+    }
+
+    // MARK: Hides spaced apart (review round 3)
+
+    /// The reviewer's case: Main cleared, ⇧⌘V held by another app, the icon
+    /// hidden again and again, hours apart. Each hide comes after the icon has
+    /// stayed visible a while, so each is answered.
+    @Test func hidesHoursApartAreAlwaysAnswered() {
+        let h = Self.revealingOnEveryHide()
+        for hide in 1...6 {
+            h.clock.advance(by: 3 * 60 * 60)
+            h.item?.userHides()
+            #expect(h.item?.isVisible == true, "hide \(hide)")
+            #expect(h.controller.isVisible, "hide \(hide)")
+        }
+        #expect(h.showStatusItem == 1)
+        #expect(h.entry(.main) == ["cleared": 1])
+    }
+
+    /// Hides each a little under the window after the last reveal never reset
+    /// the count, so a loop slower than an instant still stops at the limit.
+    @Test func hidesInsideTheWindowStillStopAtTheRetryLimit() {
+        let h = Self.revealingOnEveryHide()
+        let before = h.item?.reveals ?? 0
+
+        for _ in 0..<50 where h.item?.isVisible == true {
+            h.clock.advance(by: MenuHotKeyBindings.rapidRetryWindow - 1)
+            h.item?.userHides()
+        }
+        #expect((h.item?.reveals ?? 0) - before == MenuHotKeyBindings.automaticRevealLimit)
+        #expect(!h.controller.isVisible)
+    }
+
+    /// After a burst hits the limit, a hide once the window has passed since
+    /// the last reveal is answered again, with no user action.
+    @Test func aHideAfterTheWindowRecoversFromTheRetryLimit() {
+        let h = Self.revealingOnEveryHide()
+        hideAfterEveryReveal(h, times: 50)
+        #expect(!h.controller.isVisible)
+
+        // The icon comes back by some other route (macOS, the user) and then
+        // hides once the window has passed.
+        h.clock.advance(by: MenuHotKeyBindings.rapidRetryWindow + 1)
+        h.item?.isVisible = true
+        h.item?.userHides()
+        #expect(h.controller.isVisible)
+
+        // A new rapid burst is capped again.
+        let before = h.item?.reveals ?? 0
+        hideAfterEveryReveal(h, times: 50)
+        #expect((h.item?.reveals ?? 0) - before == MenuHotKeyBindings.automaticRevealLimit - 1)
+        #expect(!h.controller.isVisible)
     }
 
     // MARK: General pane
