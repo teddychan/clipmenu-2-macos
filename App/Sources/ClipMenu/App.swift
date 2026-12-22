@@ -159,7 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Status-bar item shows the Main menu (MenuController.m:1314). Honor
         // showStatusItem: 0 = none — still reachable via the Main-menu
-        // hot-key. Applied at launch (live toggle deferred).
+        // hot-key. Choosing Show installs it at once; None applies at launch.
         // The hot-key bindings read the real icon for the Main Menu guard.
         let statusItems = statusItemController
         let menus = mainMenuController
@@ -169,14 +169,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 statusItems.install(menu: menus.buildMainMenu())
                 menus.hotKeyBindings.changed()
             })
-        if UserDefaults.standard.object(forKey: PreferenceKeys.showStatusItem) as? Int ?? 1 != 0 {
-            statusItemController.install(menu: mainMenuController.buildMainMenu())
-        }
 
-        // Global hot-keys → pop up the matching menu at the cursor, from stored
-        // or default combos (AppController.m:601-633): ⌘⇧V Main, ⌘⌃V History,
-        // ⌘⇧B Snippets. Rebindable live via the Shortcuts preferences pane.
-        mainMenuController.registerAllMenuHotKeys()
+        // One path for the icon and the global hot-keys (also used after a
+        // settings restore): install the icon when the preference is Show, then
+        // register the menus' hot-keys from stored or default combos
+        // (AppController.m:601-633): ⌘⇧V Main, ⌘⌃V History, ⌘⇧B Snippets. If
+        // neither the icon nor Main is there, Main gets ⇧⌘V, else the icon.
+        mainMenuController.loadAndRepairMenuHotKeys()
 
         // Clipboard capture: poll changeCount, read snapshots on the main actor,
         // persist ClipRecords off it via the ClipStore actor (ClipsController.m).

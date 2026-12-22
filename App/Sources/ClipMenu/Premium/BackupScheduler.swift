@@ -30,7 +30,7 @@ enum BackupScheduler {
             appVersion: AppInfo.version,
             didRestoreSettings: {
                 refreshLanguage()
-                MainMenuController.shared.registerAllMenuHotKeys()
+                MainMenuController.shared.loadAndRepairMenuHotKeys()
                 let scoped = folder.startAccessingSecurityScopedResource()
                 defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
                 SettingsSidecar.write(from: .standard, to: folder.appending(path: SettingsSidecar.fileName))

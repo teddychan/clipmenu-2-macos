@@ -250,6 +250,43 @@ struct SettingsBackupTests {
         #expect(try await env.manager.backUpNow(kind: .manual) == .noChanges)
     }
 
+    @Test func clearedShortcutRestoresAsCleared() async throws {
+        let env = try Environment()
+        defer { env.cleanup() }
+        let original: [String: Any] = ["HistoryMenu": ["cleared": 1], "ClipMenu": ["keyCode": 9, "modifiers": 768]]
+        env.defaults.set(original, forKey: "hotKeys")
+        let version = try await env.backup()
+        env.defaults.set(["HistoryMenu": ["keyCode": 11, "modifiers": 256]], forKey: "hotKeys")
+        _ = try await env.backup()
+        try await env.manager.restore(version)
+
+        let restored = env.defaults.dictionary(forKey: "hotKeys")
+        #expect(NSDictionary(dictionary: restored ?? [:]).isEqual(to: original))
+        #expect(MenuHotKeyBindings.binding(for: .history, in: restored) == nil)
+        #expect(MenuHotKeyBindings.binding(for: .main, in: restored) == HotKeyCenter.Combo(keyCode: 9, modifiers: 768))
+        #expect(MenuHotKeyBindings.binding(for: .snippets, in: restored)
+                == MainMenuController.MenuHotKey.snippets.defaultCombo)
+    }
+
+    @Test func pre2_25ShortcutBackupRestoresAsBefore() async throws {
+        let env = try Environment()
+        defer { env.cleanup() }
+        let legacy: [String: [String: Int]] = ["ClipMenu": ["keyCode": 9, "modifiers": 6912],
+                                               "SnippetsMenu": ["keyCode": 11, "modifiers": 768]]
+        env.defaults.set(legacy, forKey: "hotKeys")
+        let version = try await env.backup()
+        env.defaults.set(["SnippetsMenu": ["cleared": 1]], forKey: "hotKeys")
+        _ = try await env.backup()
+        try await env.manager.restore(version)
+
+        let restored = env.defaults.dictionary(forKey: "hotKeys")
+        #expect(restored as? [String: [String: Int]] == legacy)
+        #expect(MenuHotKeyBindings.binding(for: .main, in: restored) == HotKeyCenter.Combo(keyCode: 9, modifiers: 6912))
+        #expect(MenuHotKeyBindings.binding(for: .history, in: restored)
+                == MainMenuController.MenuHotKey.history.defaultCombo)
+        #expect(MenuHotKeyBindings.binding(for: .snippets, in: restored) == HotKeyCenter.Combo(keyCode: 11, modifiers: 768))
+    }
+
     @Test func backupRegistryHasAnIndependentFixtureForEveryKey() {
         #expect(Set(SettingsSidecar.backupKeys) == Set(Self.keys))
         #expect(SettingsSidecar.backupKeys.count == Self.keys.count)

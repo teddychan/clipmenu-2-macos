@@ -194,15 +194,62 @@ final class MenuHotKeyBindings {
         changed()
     }
 
+    /// The launch and backup-restore path: apply the icon preference, load and
+    /// register the rows, then repair the way in if neither is there.
+    func loadAndRepair() {
+        if iconPreferenceShown && !wayIn.isIconInstalled() { wayIn.installIcon() }
+        // Drop duplicates in order Main, History, Snippets: a later row that
+        // repeats an earlier combo is stored cleared.
+        var taken: Set<Combo> = []
+        for hotKey in MenuHotKey.allCases {
+            guard let combo = currentCombo(for: hotKey) else { continue }
+            if !taken.insert(combo).inserted { store(.cleared, for: hotKey) }
+        }
+        registerAll()
+        guard !hasWayIn else { return }
+        let mainDefault = MenuHotKey.main.defaultCombo
+        let heldByAnotherRow = MenuHotKey.allCases.contains { $0 != .main && currentCombo(for: $0) == mainDefault }
+        if !heldByAnotherRow && register(mainDefault, for: .main) {
+            store(.unset, for: .main)
+            changed()
+        } else {
+            installIconAsLastResort()
+        }
+    }
+
+    /// The way-in invariant on live state: the icon is installed or Main is live.
+    private var hasWayIn: Bool { wayIn.isIconInstalled() || isLive(.main) }
+
+    /// The only automatic change to General: store Show and put the icon in the
+    /// menu bar now.
+    private func installIconAsLastResort() {
+        defaults.set(1, forKey: PreferenceKeys.showStatusItem)
+        wayIn.installIcon()
+        changed()
+    }
+
     /// Pause every row while a recorder captures (a live Carbon hot-key swallows
     /// its own keystroke); resuming re-registers from storage.
     func setSuspended(_ suspended: Bool) {
-        if suspended {
-            for hotKey in MenuHotKey.allCases { release(hotKey) }
-            changed()
-        } else {
-            registerAll()
+        if suspended { beginRecording() } else { endRecording() }
+    }
+
+    /// Release every row while a recorder captures.
+    func beginRecording() {
+        for hotKey in MenuHotKey.allCases { release(hotKey) }
+        changed()
+    }
+
+    /// The single exit from recording: re-register every row, then check the way
+    /// in. Main failing while the icon is absent installs the icon at once (and
+    /// stores Show); any row that fails keeps its stored combo and is told
+    /// "Shortcut unavailable".
+    func endRecording() {
+        registerAll()
+        for hotKey in MenuHotKey.allCases where currentCombo(for: hotKey) != nil && !isLive(hotKey) {
+            postFeedback(.unavailable, for: hotKey)
         }
+        if !hasWayIn { installIconAsLastResort() }
     }
 
     // MARK: Changing
@@ -230,6 +277,74 @@ final class MenuHotKeyBindings {
         release(hotKey)
         changed()
         return .cleared
+    }
+
+    // MARK: Status Bar icon (General pane)
+
+    /// Whether None may be chosen: only while Main has a live hot-key (not
+    /// cleared, and its registration succeeded).
+    var canHideIcon: Bool {
+        _ = revision
+        return isLive(.main)
+    }
+
+    /// Set the "Status Bar icon style" preference. Show is stored and the icon
+    /// goes into the menu bar at once. None only takes effect at the next launch
+    /// (the icon stays this session); it is refused, returning false and storing
+    /// nothing, while Main has no live hot-key.
+    @discardableResult
+    func setIconPreferenceShown(_ shown: Bool) -> Bool {
+        if shown {
+            defaults.set(1, forKey: PreferenceKeys.showStatusItem)
+            if !wayIn.isIconInstalled() { wayIn.installIcon() }
+        } else {
+            guard canHideIcon else { return false }
+            defaults.set(0, forKey: PreferenceKeys.showStatusItem)
+        }
+        changed()
+        return true
+    }
+
+    // MARK: Restore Defaults
+
+    /// All three rows store their default combo (missing or equal entries).
+    var isAtDefaults: Bool {
+        MenuHotKey.allCases.allSatisfy { currentCombo(for: $0) == $0.defaultCombo }
+    }
+
+    /// Put all three rows back on ⇧⌘V, ⌃⌘V and ⇧⌘B. Returns false, changing
+    /// nothing, when they already are.
+    ///
+    /// Order (spec #174): release History and Snippets first, so swapped rows
+    /// can't collide with their own old bindings, while Main stays live. Main's
+    /// default replaces its old binding only if it registers; otherwise Main
+    /// keeps its old combo. Then History and Snippets: a row whose default Main
+    /// still holds is stored cleared; any other failure clears the row too.
+    @discardableResult
+    func restoreDefaults() -> Bool {
+        guard !isAtDefaults else { return false }
+        release(.history)
+        release(.snippets)
+
+        if register(MenuHotKey.main.defaultCombo, for: .main) {
+            store(.unset, for: .main)
+        } else {
+            pendingFeedback[.main] = .unavailable
+        }
+        let mainCombo = currentCombo(for: .main)
+        for hotKey in [MenuHotKey.history, .snippets] {
+            if mainCombo == hotKey.defaultCombo {
+                store(.cleared, for: hotKey)
+                pendingFeedback[hotKey] = .alreadyUsedBy(.main)
+            } else if register(hotKey.defaultCombo, for: hotKey) {
+                store(.unset, for: hotKey)
+            } else {
+                store(.cleared, for: hotKey)
+                pendingFeedback[hotKey] = .unavailable
+            }
+        }
+        changed()
+        return true
     }
 
     // MARK: Feedback

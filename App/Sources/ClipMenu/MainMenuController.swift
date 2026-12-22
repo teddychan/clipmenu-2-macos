@@ -164,6 +164,12 @@ final class MainMenuController: NSObject, NSMenuDelegate {
         hotKeyBindings.registerAll()
     }
 
+    /// Launch and backup restore: apply the icon preference, load and register
+    /// the three rows, and repair the way in (⇧⌘V for Main, else the icon).
+    func loadAndRepairMenuHotKeys() {
+        hotKeyBindings.loadAndRepair()
+    }
+
     /// Pause/resume the three menu hot-keys while a shortcut recorder is
     /// recording. Carbon hot-keys swallow their keystroke system-wide (the app
     /// gets kEventHotKeyPressed instead of keyDown), so without this the
@@ -195,6 +201,12 @@ final class MainMenuController: NSObject, NSMenuDelegate {
     @discardableResult
     func clear(_ hotKey: MenuHotKey) -> MenuHotKeyBindings.ClearOutcome {
         hotKeyBindings.clear(hotKey)
+    }
+
+    /// Restore Defaults (Shortcuts pane). False when all three already are.
+    @discardableResult
+    func restoreDefaultMenuHotKeys() -> Bool {
+        hotKeyBindings.restoreDefaults()
     }
 
     /// The stored binding: a combo, nil when cleared, or the default.
