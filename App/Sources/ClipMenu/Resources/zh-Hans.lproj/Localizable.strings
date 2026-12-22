@@ -310,9 +310,10 @@
 /* What's New (2.20.8) */
 "Finder's Get Info panel now shows ClipMenu's copyright, the same line the About pane shows." = "访达的“显示简介”现在会显示 ClipMenu 的版权声明，与关于面板中的一行相同。";
 
-/* What's New (2.24.7) */
-"app.whatsNew.summary" = "维护更新。";
-"app.whatsNew.changed1" = "增加了内部自动化测试和构建检查。ClipMenu 的使用方式与之前相同。";
+/* What's New (2.25.0) */
+"app.whatsNew.summary" = "现在可以清除 ClipMenu 的全局快捷键。";
+"app.whatsNew.added1" = "点按快捷键中的 ×，或在录制时按下 Delete 键，即可清除该快捷键，让其他 App 使用这组按键。菜单栏图标设为“无”时，主菜单快捷键无法清除，因此你始终可以打开 ClipMenu。";
+"app.whatsNew.added2" = "“设置”›“快捷键”中新增“恢复默认设置”按钮，可恢复 ⇧⌘V、⌃⌘V 和 ⇧⌘B。";
 
 "All settings, including language and shortcuts" = "所有设置，包括语言和快捷键";
 "Snippets and folders" = "片段和文件夹";

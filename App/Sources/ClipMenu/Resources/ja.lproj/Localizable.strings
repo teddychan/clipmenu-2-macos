@@ -310,9 +310,10 @@
 /* What's New (2.20.8) */
 "Finder's Get Info panel now shows ClipMenu's copyright, the same line the About pane shows." = "Finder の「情報を見る」に、「情報」パネルと同じ ClipMenu の著作権表示が表示されるようになりました。";
 
-/* What's New (2.24.7) */
-"app.whatsNew.summary" = "メンテナンスアップデート。";
-"app.whatsNew.changed1" = "内部の自動テストとビルドチェックを追加しました。ClipMenu の動作は変わりません。";
+/* What's New (2.25.0) */
+"app.whatsNew.summary" = "ClipMenu のグローバルショートカットを消去できるようになりました。";
+"app.whatsNew.added1" = "ショートカット内の × をクリックするか、記録中に Delete キーを押すと、そのショートカットが消去され、そのキーの組み合わせをほかのアプリで使えるようになります。メニューバーアイコンが「なし」の間はメインメニューのショートカットを消去できないため、いつでも ClipMenu を開けます。";
+"app.whatsNew.added2" = "「設定」›「ショートカット」に「デフォルトに戻す」ボタンを追加しました。⇧⌘V、⌃⌘V、⇧⌘B に戻せます。";
 
 "All settings, including language and shortcuts" = "言語とショートカットを含むすべての設定";
 "Snippets and folders" = "スニペットとフォルダ";

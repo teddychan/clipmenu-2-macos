@@ -310,9 +310,10 @@
 /* What's New (2.20.8) */
 "Finder's Get Info panel now shows ClipMenu's copyright, the same line the About pane shows." = "La fenêtre Lire les informations du Finder affiche désormais le copyright de ClipMenu, la même ligne que celle du panneau À propos.";
 
-/* What's New (2.24.7) */
-"app.whatsNew.summary" = "Mise à jour de maintenance.";
-"app.whatsNew.changed1" = "Davantage de tests automatisés et de vérifications de compilation en interne. ClipMenu fonctionne comme avant.";
+/* What's New (2.25.0) */
+"app.whatsNew.summary" = "Vous pouvez désormais effacer les raccourcis globaux de ClipMenu.";
+"app.whatsNew.added1" = "Cliquez sur le × d'un raccourci, ou appuyez sur Supprimer pendant son enregistrement, pour l'effacer : la combinaison de touches redevient libre pour les autres apps. Tant que l'icône de la barre des menus est réglée sur Aucun, le raccourci du menu principal ne peut pas être effacé, pour que vous puissiez toujours ouvrir ClipMenu.";
+"app.whatsNew.added2" = "Un nouveau bouton « Restaurer les réglages par défaut » dans Réglages › Raccourcis rétablit ⇧⌘V, ⌃⌘V et ⇧⌘B.";
 
 "All settings, including language and shortcuts" = "Tous les réglages, dont la langue et les raccourcis";
 "Snippets and folders" = "Extraits et dossiers";

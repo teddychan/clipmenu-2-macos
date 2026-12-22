@@ -4,6 +4,14 @@ Changes in each version of ClipMenu. Each entry is also that version's tag messa
 of its GitHub Release. The in-app What's New pane shows a separate, translated text from
 `App/Sources/ClipMenu/WhatsNewConfig.swift`.
 
+## 2.25.0 (2026-12-22)
+
+You can now clear any of ClipMenu's global shortcuts. Click the × in a shortcut, or press Delete
+while recording it, and the key combination is free for other apps. A new Restore Defaults button
+in Settings › Shortcuts brings back ⇧⌘V, ⌃⌘V and ⇧⌘B. The Main Menu shortcut can't be cleared
+while the menu bar icon is hidden, so you can always reach ClipMenu.
+Thanks to the reporter of #173.
+
 ## 2.24.7 (2026-12-19)
 
 A maintenance release with no visible changes. This version adds more automated tests and

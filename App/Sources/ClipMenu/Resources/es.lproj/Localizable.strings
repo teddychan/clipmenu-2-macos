@@ -310,9 +310,10 @@
 /* What's New (2.20.8) */
 "Finder's Get Info panel now shows ClipMenu's copyright, the same line the About pane shows." = "El panel Obtener información del Finder ahora muestra el copyright de ClipMenu, la misma línea que muestra el panel Acerca de.";
 
-/* What's New (2.24.7) */
-"app.whatsNew.summary" = "Actualización de mantenimiento.";
-"app.whatsNew.changed1" = "Más pruebas automáticas y comprobaciones de compilación internas. ClipMenu funciona igual que antes.";
+/* What's New (2.25.0) */
+"app.whatsNew.summary" = "Ahora puedes borrar los atajos globales de ClipMenu.";
+"app.whatsNew.added1" = "Haz clic en la × de un atajo, o pulsa Eliminar mientras lo grabas, para borrarlo y dejar esa combinación de teclas libre para otras apps. Mientras el icono de la barra de menús esté en Ninguno, el atajo del menú principal no se puede borrar, así que siempre podrás abrir ClipMenu.";
+"app.whatsNew.added2" = "Un nuevo botón «Restaurar valores predeterminados» en Ajustes › Atajos recupera ⇧⌘V, ⌃⌘V y ⇧⌘B.";
 
 "All settings, including language and shortcuts" = "Todos los ajustes, incluidos el idioma y los atajos";
 "Snippets and folders" = "Fragmentos y carpetas";

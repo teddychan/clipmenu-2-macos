@@ -310,9 +310,10 @@
 /* What's New (2.20.8) */
 "Finder's Get Info panel now shows ClipMenu's copyright, the same line the About pane shows." = "Finder 的「顯示簡介」現在會顯示 ClipMenu 的版權聲明，與關於面板中的一行相同。";
 
-/* What's New (2.24.7) */
-"app.whatsNew.summary" = "維護更新。";
-"app.whatsNew.changed1" = "增加了內部自動化測試和建置檢查。ClipMenu 的使用方式與之前相同。";
+/* What's New (2.25.0) */
+"app.whatsNew.summary" = "現在可以清除 ClipMenu 的全域快速鍵。";
+"app.whatsNew.added1" = "按一下快速鍵裡的 ×，或在錄製時按下 Delete 鍵，就能清除該快速鍵，讓其他 App 使用這組按鍵。選單列圖示設為「無」時，主選單快速鍵無法清除，因此你隨時都能打開 ClipMenu。";
+"app.whatsNew.added2" = "「設定」›「快速鍵」新增「回復預設值」按鈕，可恢復 ⇧⌘V、⌃⌘V 和 ⇧⌘B。";
 
 "All settings, including language and shortcuts" = "所有設定，包括語言和快捷鍵";
 "Snippets and folders" = "片段和資料夾";
