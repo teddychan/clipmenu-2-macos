@@ -341,6 +341,10 @@ final class ShortcutRecorderControl: NSView {
 
     // MARK: Following the bindings
 
+    /// Test seam, nil in the app: runs after every refresh from the bindings,
+    /// so a test can count refreshes and stop a hosted pane that never settles.
+    static var didRefresh: ((ShortcutRecorderControl) -> Void)?
+
     private weak var followedBindings: MenuHotKeyBindings?
     private var followedHotKey: MainMenuController.MenuHotKey?
 
@@ -357,17 +361,25 @@ final class ShortcutRecorderControl: NSView {
         refreshFromBindings()
     }
 
-    @objc private func bindingsChanged(_ note: Notification) { refreshFromBindings() }
+    /// A change was posted: refresh, and show any feedback posted for the
+    /// row. Feedback is taken only here, never during a SwiftUI update.
+    @objc private func bindingsChanged(_ note: Notification) {
+        refreshFromBindings()
+        if let bindings = followedBindings, let hotKey = followedHotKey,
+           let posted = bindings.takeFeedback(for: hotKey) {
+            showFeedback(posted.localizedText)
+        }
+    }
 
-    /// Show the row's stored binding, the guard state and any feedback
-    /// posted for the row.
+    /// Show the row's stored binding and the guard state. Only reads the
+    /// bindings: SwiftUI calls it from `updateNSView`, where a write to the
+    /// observed bindings would invalidate the panes reading them and update
+    /// them again without end.
     func refreshFromBindings() {
         guard let bindings = followedBindings, let hotKey = followedHotKey else { return }
         combo = bindings.currentCombo(for: hotKey)
         clearButton.needsDisplay = true
-        if let posted = bindings.takeFeedback(for: hotKey) {
-            showFeedback(posted.localizedText)
-        }
+        Self.didRefresh?(self)
     }
 
     override func draw(_ dirtyRect: NSRect) {

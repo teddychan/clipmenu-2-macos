@@ -84,6 +84,8 @@ struct OnboardingView: View {
     @ObservedObject var permissions: OnboardingPermissions
     /// Reached the end / user dismissed → mark complete and close.
     let onFinish: () -> Void
+    /// The bindings step 4's recorders follow. nil: the app's live ones.
+    var hotKeyBindings: MenuHotKeyBindings? = nil
 
     private var steps: [OnboardingStep] { OnboardingStep.allCases }
     private var current: OnboardingStep { OnboardingGate.resumeStep(savedIndex: index) }
@@ -111,7 +113,7 @@ struct OnboardingView: View {
         case .welcome:     WelcomeStep()
         case .permissions: PermissionsStep(permissions: permissions)
         case .history:     HistoryStep()
-        case .features:    FeaturesStep()
+        case .features:    FeaturesStep(bindings: hotKeyBindings)
         case .done:        DoneStep()
         }
     }
@@ -371,6 +373,8 @@ private struct HistoryStep: View {
 // MARK: - Step 4: Make it yours (optional features + shortcuts)
 
 private struct FeaturesStep: View {
+    /// nil: the app's live bindings.
+    var bindings: MenuHotKeyBindings?
     @AppStorage(PreferenceKeys.loginItem) private var loginItem = false
     @AppStorage(PreferenceKeys.inputPasteCommand) private var inputPasteCommand = true
     private var isDirect: Bool { DistributionChannel.current == .direct }
@@ -434,7 +438,7 @@ private struct FeaturesStep: View {
         return HStack {
             Text(placement.rowLabel(for: hotKey)).foregroundStyle(.white)
             Spacer()
-            ShortcutRecorder(hotKey: hotKey, placement: placement)
+            ShortcutRecorder(hotKey: hotKey, placement: placement, bindings: bindings)
                 .frame(width: placement.size.width, height: placement.size.height)
         }
         .padding(.horizontal, 16).padding(.vertical, 11)

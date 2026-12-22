@@ -107,9 +107,13 @@ final class MenuHotKeyBindings {
 
     /// Bumped on every change, so SwiftUI views reading bindings re-render.
     private(set) var revision = 0
+    // Not observed: every change to these is followed by `changed()`, so views
+    // re-render through `revision`, and a recorder reading them during a
+    // SwiftUI update must never count as reading observed state.
     /// What is registered right now, per row. Absent = not live.
-    private var liveCombos: [MenuHotKey: Combo] = [:]
-    private var pendingFeedback: [MenuHotKey: Feedback] = [:]
+    @ObservationIgnored private var liveCombos: [MenuHotKey: Combo] = [:]
+    /// Feedback waiting for its row's recorder, taken when `changed()` posts.
+    @ObservationIgnored private var pendingFeedback: [MenuHotKey: Feedback] = [:]
     /// Between beginRecording and endRecording: every row is released on purpose.
     @ObservationIgnored private var isRecording = false
     /// Inside loadAndRepair, before the rows are registered.
