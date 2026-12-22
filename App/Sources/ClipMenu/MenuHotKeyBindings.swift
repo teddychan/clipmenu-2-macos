@@ -46,13 +46,15 @@ final class CarbonMenuHotKeyRegistrar: MenuHotKeyRegistrar {
 }
 
 /// The way into ClipMenu besides the Main Menu hot-key: the menu-bar icon.
-/// `isIconInstalled` reports the real status item, never the preference.
+/// `isIconVisible` reports the real status item, never the preference: only an
+/// item that is in the menu bar and visible counts (AppKit can keep one hidden).
+/// `revealIcon` puts it there and reports whether it is visible afterwards.
 struct WayInGateway {
-    var isIconInstalled: @MainActor () -> Bool
-    var installIcon: @MainActor () -> Void
+    var isIconVisible: @MainActor () -> Bool
+    var revealIcon: @MainActor () -> Bool
 
-    /// Before launch wiring: no icon, nothing to install. Keeps Main required.
-    static let unavailable = WayInGateway(isIconInstalled: { false }, installIcon: {})
+    /// Before launch wiring: no icon, nothing to reveal. Keeps Main required.
+    static let unavailable = WayInGateway(isIconVisible: { false }, revealIcon: { false })
 }
 
 /// Whether the Main Menu hot-key must stay live: the icon is not in the menu
@@ -107,6 +109,12 @@ final class MenuHotKeyBindings {
     /// What is registered right now, per row. Absent = not live.
     private var liveCombos: [MenuHotKey: Combo] = [:]
     private var pendingFeedback: [MenuHotKey: Feedback] = [:]
+    /// Between beginRecording and endRecording: every row is released on purpose.
+    @ObservationIgnored private var isRecording = false
+    /// Inside loadAndRepair, before the rows are registered.
+    @ObservationIgnored private var isLoading = false
+    /// Inside repairWayIn, so a reveal that hides the icon again can't recurse.
+    @ObservationIgnored private var isRepairing = false
 
     init(registrar: MenuHotKeyRegistrar, defaults: UserDefaults = .standard, wayIn: WayInGateway = .unavailable) {
         self.registrar = registrar
@@ -174,7 +182,7 @@ final class MenuHotKeyBindings {
     }
 
     var isMainRequired: Bool {
-        MainMenuGuard.isMainRequired(iconInstalled: wayIn.isIconInstalled(), iconPreferenceShown: iconPreferenceShown)
+        MainMenuGuard.isMainRequired(iconInstalled: wayIn.isIconVisible(), iconPreferenceShown: iconPreferenceShown)
     }
 
     // MARK: Registration
@@ -197,7 +205,10 @@ final class MenuHotKeyBindings {
     /// The launch and backup-restore path: apply the icon preference, load and
     /// register the rows, then repair the way in if neither is there.
     func loadAndRepair() {
-        if iconPreferenceShown && !wayIn.isIconInstalled() { wayIn.installIcon() }
+        // The rows are not registered yet, so a visibility change meanwhile must
+        // not repair; the way-in check at the end reads the icon again.
+        isLoading = true
+        if iconPreferenceShown && !wayIn.isIconVisible() { _ = wayIn.revealIcon() }
         // Drop duplicates in order Main, History, Snippets: a later row that
         // repeats an earlier combo is stored cleared.
         var taken: Set<Combo> = []
@@ -206,7 +217,25 @@ final class MenuHotKeyBindings {
             if !taken.insert(combo).inserted { store(.cleared, for: hotKey) }
         }
         registerAll()
-        guard !hasWayIn else { return }
+        isLoading = false
+        repairWayIn()
+    }
+
+    /// The icon was hidden or shown (the user dragged it out of the menu bar, or
+    /// a reveal took). Refresh the UI, and if it left neither the icon nor Main
+    /// as a way in, repair at once. A recording in progress repairs when it
+    /// ends, so capture stays unobstructed.
+    func iconVisibilityChanged() {
+        if !isRecording && !isLoading { repairWayIn() }
+        changed()
+    }
+
+    /// If neither the icon is visible nor Main is live: give Main its default
+    /// (⇧⌘V) when no other row holds it and it registers, else show the icon.
+    private func repairWayIn() {
+        guard !isRepairing, !hasWayIn else { return }
+        isRepairing = true
+        defer { isRepairing = false }
         let mainDefault = MenuHotKey.main.defaultCombo
         let heldByAnotherRow = MenuHotKey.allCases.contains { $0 != .main && currentCombo(for: $0) == mainDefault }
         if !heldByAnotherRow && register(mainDefault, for: .main) {
@@ -217,14 +246,14 @@ final class MenuHotKeyBindings {
         }
     }
 
-    /// The way-in invariant on live state: the icon is installed or Main is live.
-    private var hasWayIn: Bool { wayIn.isIconInstalled() || isLive(.main) }
+    /// The way-in invariant on live state: the icon is visible or Main is live.
+    private var hasWayIn: Bool { wayIn.isIconVisible() || isLive(.main) }
 
     /// The only automatic change to General: store Show and put the icon in the
-    /// menu bar now.
+    /// menu bar now. The way in is re-read afterwards, never assumed.
     private func installIconAsLastResort() {
         defaults.set(1, forKey: PreferenceKeys.showStatusItem)
-        wayIn.installIcon()
+        _ = wayIn.revealIcon()
         changed()
     }
 
@@ -236,6 +265,7 @@ final class MenuHotKeyBindings {
 
     /// Release every row while a recorder captures.
     func beginRecording() {
+        isRecording = true
         for hotKey in MenuHotKey.allCases { release(hotKey) }
         changed()
     }
@@ -245,6 +275,7 @@ final class MenuHotKeyBindings {
     /// stores Show); any row that fails keeps its stored combo and is told
     /// "Shortcut unavailable".
     func endRecording() {
+        isRecording = false
         registerAll()
         for hotKey in MenuHotKey.allCases where currentCombo(for: hotKey) != nil && !isLive(hotKey) {
             postFeedback(.unavailable, for: hotKey)
@@ -296,7 +327,8 @@ final class MenuHotKeyBindings {
     func setIconPreferenceShown(_ shown: Bool) -> Bool {
         if shown {
             defaults.set(1, forKey: PreferenceKeys.showStatusItem)
-            if !wayIn.isIconInstalled() { wayIn.installIcon() }
+            // The reveal may not take: the Main Menu guard reads the icon itself.
+            if !wayIn.isIconVisible() { _ = wayIn.revealIcon() }
         } else {
             guard canHideIcon else { return false }
             defaults.set(0, forKey: PreferenceKeys.showStatusItem)

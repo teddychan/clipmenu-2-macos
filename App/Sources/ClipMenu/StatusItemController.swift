@@ -5,18 +5,96 @@ import AppKit
 // status-item code, MenuController.m:1236-1316). The status item displays the
 // Main menu (MenuController.m:1314); the 13 icon styles are a later row.
 
+/// What StatusItemController needs from a menu-bar item. The real one wraps
+/// NSStatusItem; tests use a fake, so no test creates a real status item.
+/// `visibilityDidChange` fires whenever `isVisible` really changes, including
+/// when the user ⌘-drags the item out of the menu bar.
+@MainActor
+protocol StatusItemHandle: AnyObject {
+    var isVisible: Bool { get set }
+    var menu: NSMenu? { get set }
+    var visibilityDidChange: (@MainActor () -> Void)? { get set }
+}
+
 @MainActor
 final class StatusItemController {
-    private var statusItem: NSStatusItem?
+    private let makeItem: @MainActor () -> StatusItemHandle
+    private var statusItem: StatusItemHandle?
+    private var lastReportedVisible: Bool?
 
-    /// True once `install` has put the item in the menu bar. The Main Menu guard
-    /// reads this, never the showStatusItem preference.
-    var isInstalled: Bool { statusItem != nil }
+    /// Called with the new value whenever the item's visibility changes.
+    var onVisibilityChange: (@MainActor (Bool) -> Void)?
 
-    func install(menu: NSMenu) {
-        guard statusItem == nil else { return }
+    init(makeItem: @escaping @MainActor () -> StatusItemHandle = SystemStatusItem.make) {
+        self.makeItem = makeItem
+    }
 
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    /// True only while the item is in the menu bar and visible. AppKit saves an
+    /// item's visibility under its autosave name and can hand it back hidden, and
+    /// the user can drag it out, so a retained item is not enough. The Main Menu
+    /// guard reads this, never the showStatusItem preference.
+    var isVisible: Bool { statusItem?.isVisible == true }
+
+    /// Put the item in the menu bar: create it if needed (with `menu`) and
+    /// reveal it if it is hidden. Returns whether it is visible now.
+    @discardableResult
+    func install(menu: @autoclosure () -> NSMenu) -> Bool {
+        let item: StatusItemHandle
+        if let existing = statusItem {
+            item = existing
+        } else {
+            item = makeItem()
+            item.menu = menu()
+            lastReportedVisible = item.isVisible
+            item.visibilityDidChange = { [weak self] in self?.visibilityChanged() }
+            statusItem = item
+        }
+        if !item.isVisible { item.isVisible = true }
+        return item.isVisible
+    }
+
+    /// Swap the installed item's menu (e.g. rebuilt with new localized titles
+    /// after a live language change). No-op when the item isn't installed.
+    func update(menu: NSMenu) {
+        statusItem?.menu = menu
+    }
+
+    /// The app's wiring (App.swift, and the tests): this item is the bindings'
+    /// menu-bar way in, created with `menu`, and every change in its visibility
+    /// goes to the bindings, which refresh and repair the way in.
+    /// The gateway holds this controller strongly (the controller holds the
+    /// bindings weakly), so a recorder that outlives Settings still reaches it.
+    func connect(to bindings: MenuHotKeyBindings, menu: @escaping @MainActor () -> NSMenu) {
+        bindings.wayIn = WayInGateway(
+            isIconVisible: { self.isVisible },
+            revealIcon: { [weak bindings] in
+                let visible = self.install(menu: menu())
+                bindings?.changed()
+                return visible
+            })
+        onVisibilityChange = { [weak bindings] _ in bindings?.iconVisibilityChanged() }
+    }
+
+    private func visibilityChanged() {
+        let visible = isVisible
+        guard visible != lastReportedVisible else { return }
+        lastReportedVisible = visible
+        onVisibilityChange?(visible)
+    }
+}
+
+/// The real menu-bar item: an NSStatusItem from NSStatusBar.system, its
+/// visibility observed by KVO.
+@MainActor
+final class SystemStatusItem: StatusItemHandle {
+    private let item: NSStatusItem
+    private var observation: NSKeyValueObservation?
+    var visibilityDidChange: (@MainActor () -> Void)?
+
+    static func make() -> StatusItemHandle { SystemStatusItem() }
+
+    private init() {
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         // Give the item a stable, named autosave identity (Apple's recommendation)
         // rather than AppKit's auto-generated "Item-0". macOS persists a status
         // item's menu-bar position under "NSStatusItem Preferred Position <name>";
@@ -35,6 +113,9 @@ final class StatusItemController {
         // and debug builds independent. Changing this string also forces macOS to
         // re-place the item fresh, escaping any stale/off-screen slot (the WindowServer's
         // menu-bar layout memory survives defaults deletes and ControlCenter restarts).
+        //
+        // AppKit also saves the item's visibility under this name, so the item can
+        // come back hidden; StatusItemController reveals it.
         let bundleID = Bundle.main.bundleIdentifier ?? "com.dragonapp.clipmenu-2"
         item.autosaveName = "ClipMenuMainStatusItem-\(bundleID)"
         if let button = item.button {
@@ -47,14 +128,23 @@ final class StatusItemController {
             }
             button.toolTip = AppInfo.displayName
         }
-        item.menu = menu
-        statusItem = item
+        observation = item.observe(\.isVisible) { [weak self] _, _ in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self?.visibilityDidChange?() }
+            } else {
+                DispatchQueue.main.async { self?.visibilityDidChange?() }
+            }
+        }
     }
 
-    /// Swap the installed item's menu (e.g. rebuilt with new localized titles
-    /// after a live language change). No-op when the item isn't installed.
-    func update(menu: NSMenu) {
-        statusItem?.menu = menu
+    var isVisible: Bool {
+        get { item.isVisible }
+        set { item.isVisible = newValue }
+    }
+
+    var menu: NSMenu? {
+        get { item.menu }
+        set { item.menu = newValue }
     }
 
     /// The bundled menu-bar icon (paperlist clipboard): a vector PDF template

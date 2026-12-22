@@ -27,29 +27,62 @@ final class RecorderFakeRegistrar: MenuHotKeyRegistrar {
     func unregister(_ hotKey: MainMenuController.MenuHotKey) { held[hotKey] = nil }
 }
 
-/// Bindings on isolated defaults and a fake registrar, with a switchable
-/// menu-bar icon. Installing the icon counts in `installs` and makes it
-/// present. Reusable from pane level tests.
+/// Where the menu-bar icon starts: never created, created but hidden (dragged
+/// out of the menu bar, or restored hidden by AppKit), or visible.
+enum IconState: CaseIterable, CustomStringConvertible {
+    case absent, retainedHidden, visible
+    var description: String {
+        switch self {
+        case .absent: "absent"
+        case .retainedHidden: "retainedHidden"
+        case .visible: "visible"
+        }
+    }
+}
+
+/// Bindings on isolated defaults and a fake registrar, wired through the app's
+/// own `StatusItemController.connect` to a real controller on fake status
+/// items. Every reveal the bindings ask for counts in `installs`. Reusable from
+/// pane level tests.
 @MainActor
 final class RecorderBindingsHarness {
     let suite = "ShortcutRecorderWiringTests.\(UUID().uuidString)"
     let defaults: UserDefaults
     let registrar = RecorderFakeRegistrar()
-    var iconInstalled: Bool
+    let bar = FakeStatusBar()
+    /// Held by the bindings' gateway too, so a control still recording when a
+    /// test ends reaches a live controller after the harness is gone.
+    let statusItems: StatusItemController
+    let bindings: MenuHotKeyBindings
     private(set) var installs = 0
-    private(set) lazy var bindings = MenuHotKeyBindings(
-        registrar: registrar, defaults: defaults,
-        // Weak: a control still recording when a test ends reaches the
-        // bindings after the harness is gone.
-        wayIn: .init(isIconInstalled: { [weak self] in self?.iconInstalled ?? false },
-                     installIcon: { [weak self] in self?.installs += 1; self?.iconInstalled = true }))
 
     /// The stored "Status Bar icon style": 0 None, 1 Show, nil never set.
     var showStatusItem: Int? { defaults.object(forKey: PreferenceKeys.showStatusItem) as? Int }
 
-    init(iconInstalled: Bool) {
-        self.iconInstalled = iconInstalled
+    /// The icon is in the menu bar and visible. Setting true reveals it; setting
+    /// false is the user dragging it out.
+    var iconInstalled: Bool {
+        get { statusItems.isVisible }
+        set { if newValue { statusItems.install(menu: NSMenu()) } else { bar.item?.userHides() } }
+    }
+
+    init(icon: IconState) {
         defaults = UserDefaults(suiteName: suite)!
+        statusItems = bar.controller()
+        // The starting icon is set before wiring, as it was before this session.
+        if icon != .absent { statusItems.install(menu: NSMenu()) }
+        if icon == .retainedHidden { bar.item?.userHides() }
+        bindings = MenuHotKeyBindings(registrar: registrar, defaults: defaults)
+        statusItems.connect(to: bindings, menu: { NSMenu() })
+        let reveal = bindings.wayIn.revealIcon
+        bindings.wayIn.revealIcon = { [weak self] in
+            self?.installs += 1
+            return reveal()
+        }
+    }
+
+    convenience init(iconInstalled: Bool) {
+        self.init(icon: iconInstalled ? .visible : .absent)
     }
 
     deinit { UserDefaults().removePersistentDomain(forName: suite) }

@@ -17,8 +17,8 @@ final class WayInHarness {
     lazy var bindings = MenuHotKeyBindings(
         registrar: registrar,
         defaults: defaults,
-        wayIn: .init(isIconInstalled: { [unowned self] in self.iconInstalled },
-                     installIcon: { [unowned self] in self.installs += 1; self.iconInstalled = true }))
+        wayIn: .init(isIconVisible: { [unowned self] in self.iconInstalled },
+                     revealIcon: { [unowned self] in self.installs += 1; self.iconInstalled = true; return true }))
 
     init() {
         defaults = UserDefaults(suiteName: suite)!

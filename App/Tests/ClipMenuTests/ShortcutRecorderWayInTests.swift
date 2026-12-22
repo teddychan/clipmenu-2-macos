@@ -27,10 +27,11 @@ extension ShortcutRecorderViewCoverageTests {
         typealias Kit = ShortcutRecorderTestKit
         typealias MenuHotKey = MainMenuController.MenuHotKey
 
-        /// Icon absent, preference None, all three rows live; a Settings
-        /// recorder for `hotKey` in an offscreen window, recording.
-        func recording(_ hotKey: MenuHotKey) -> (RecorderBindingsHarness, ShortcutRecorderControl, NSWindow) {
-            let harness = RecorderBindingsHarness(iconInstalled: false)
+        /// Icon absent (or retained but hidden), preference None, all three rows
+        /// live; a Settings recorder for `hotKey` in an offscreen window, recording.
+        func recording(_ hotKey: MenuHotKey,
+                       icon: IconState = .absent) -> (RecorderBindingsHarness, ShortcutRecorderControl, NSWindow) {
+            let harness = RecorderBindingsHarness(icon: icon)
             harness.defaults.set(0, forKey: PreferenceKeys.showStatusItem)
             harness.bindings.registerAll()
             let control = ShortcutRecorderPlacement.settings.makeControl(for: hotKey, bindings: harness.bindings)
@@ -137,6 +138,83 @@ extension ShortcutRecorderViewCoverageTests {
                 #expect(control.shownText == "Shortcut unavailable")
                 expectIconInstalledWithShowStored(harness)
             }
+        }
+
+        // MARK: The icon retained but hidden (review of PR 175)
+
+        /// The item exists but is out of the menu bar: on failure the same item
+        /// is revealed (not a second one created) and Show stored; on success
+        /// it stays hidden and nothing in General changes.
+        func expectHiddenItemOutcome(_ harness: RecorderBindingsHarness, _ main: MainComesBack,
+                                     sourceLocation: SourceLocation = #_sourceLocation) {
+            #expect(harness.bar.items.count == 1, sourceLocation: sourceLocation)
+            switch main {
+            case .registers:
+                #expect(harness.bindings.isLive(.main), sourceLocation: sourceLocation)
+                #expect(harness.bar.item?.isVisible == false, sourceLocation: sourceLocation)
+                #expect(harness.installs == 0, sourceLocation: sourceLocation)
+                #expect(harness.showStatusItem == 0, sourceLocation: sourceLocation)
+                #expect(harness.bindings.isMainRequired, sourceLocation: sourceLocation)
+            case .fails:
+                #expect(!harness.bindings.isLive(.main), sourceLocation: sourceLocation)
+                #expect(harness.bar.item?.isVisible == true, sourceLocation: sourceLocation)
+                #expect(harness.iconInstalled, sourceLocation: sourceLocation)
+                #expect(harness.installs == 1, sourceLocation: sourceLocation)
+                #expect(harness.showStatusItem == 1, sourceLocation: sourceLocation)
+            }
+        }
+
+        @Test(arguments: RecordingExit.allCases, MainComesBack.allCases)
+        func everyExitFromHistoryWithTheIconHiddenKeepsAWayIn(_ exit: RecordingExit, _ main: MainComesBack) {
+            let (harness, history, window) = recording(.history, icon: .retainedHidden)
+            #expect(harness.bar.item?.isVisible == false)
+            #expect(!harness.iconInstalled)
+            if main == .fails { harness.registrar.refused = [MenuHotKey.main.defaultCombo] }
+
+            exit.perform(on: history, in: window)
+            #expect(!history.isRecording)
+            expectHiddenItemOutcome(harness, main)
+            #expect(harness.registrar.held[.snippets] == MenuHotKey.snippets.defaultCombo)
+        }
+
+        @Test(arguments: exitsKeepingTheCombo, MainComesBack.allCases)
+        func everyExitFromMainWithTheIconHiddenKeepsAWayIn(_ exit: RecordingExit, _ main: MainComesBack) {
+            let (harness, control, window) = recording(.main, icon: .retainedHidden)
+            if main == .fails { harness.registrar.refused = [MenuHotKey.main.defaultCombo] }
+
+            exit.perform(on: control, in: window)
+            #expect(!control.isRecording)
+            #expect(harness.entry(.main) == nil)
+            expectHiddenItemOutcome(harness, main)
+        }
+
+        /// Capture on Main: the new combo failing too reveals the hidden item.
+        @Test(arguments: MainComesBack.allCases)
+        func capturingOnMainWithTheIconHiddenKeepsAWayIn(_ main: MainComesBack) {
+            let (harness, control, window) = recording(.main, icon: .retainedHidden)
+            if main == .fails { harness.registrar.refused = [MenuHotKey.main.defaultCombo, optCmdJ] }
+
+            RecordingExit.capture.perform(on: control, in: window)
+            #expect(harness.entry(.main) == (main == .fails ? nil : optCmdJPlist))
+            expectHiddenItemOutcome(harness, main)
+        }
+
+        /// Delete on Main with the icon hidden is refused like with no icon:
+        /// a beep, and recording goes on. Escape then brings Main back, or
+        /// reveals the icon when Main can't come back.
+        @Test(arguments: MainComesBack.allCases)
+        func deleteOnMainWithTheIconHiddenIsRefused(_ main: MainComesBack) {
+            let (harness, control, window) = recording(.main, icon: .retainedHidden)
+            if main == .fails { harness.registrar.refused = [MenuHotKey.main.defaultCombo] }
+
+            RecordingExit.delete.perform(on: control, in: window)
+            #expect(control.isRecording)
+            #expect(harness.beeps == 1)
+            #expect(harness.entry(.main) == nil)
+
+            RecordingExit.escape.perform(on: control, in: window)
+            #expect(!control.isRecording)
+            expectHiddenItemOutcome(harness, main)
         }
 
         /// With the icon shown, Delete while recording Main clears it and the

@@ -48,7 +48,8 @@ private final class Harness {
         MenuHotKeyBindings(
             registrar: registrar,
             defaults: defaults,
-            wayIn: .init(isIconInstalled: { [unowned self] in self.iconInstalled }, installIcon: {}))
+            wayIn: .init(isIconVisible: { [unowned self] in self.iconInstalled },
+                         revealIcon: { [unowned self] in self.iconInstalled }))
     }
 
     func store(_ entries: [String: Any]) {
