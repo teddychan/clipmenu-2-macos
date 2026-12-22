@@ -7,9 +7,9 @@ import Carbon.HIToolbox
 // Characterization of the Shortcuts-pane hot-key recorder (ShortcutRecorderView).
 // Covers the pure Carbon⇄Cocoa formatter helpers and the deterministic,
 // headless-safe corners of ShortcutRecorderControl (init, first-responder,
-// non-recording keyDown, drawing). The recording keyDown/mouseDown paths mutate
-// the process-wide MainMenuController/HotKeyCenter singletons (real Carbon
-// RegisterEventHotKey), so they are left uncovered here.
+// non-recording keyDown, drawing). Recording, clearing and the wiring to the
+// bindings are covered through injected closures and a fake registrar in
+// ShortcutRecorderControlTests and ShortcutRecorderWiringTests, nested here.
 //
 // SERIALIZED at the parent level (applies to nested suites too): several helpers
 // call the Text Input Source / UCKeyTranslate keyboard-layout APIs, which are not
@@ -98,8 +98,17 @@ struct ShortcutRecorderViewCoverageTests {
                 characters: "b", charactersIgnoringModifiers: "b",
                 isARepeat: false, keyCode: UInt16(kVK_ANSI_B)))
             // Not recording ⇒ keyDown falls through to super and must not capture.
+            // A silent next responder takes it, so AppKit doesn't beep.
+            let sink = SilentResponder()
+            control.nextResponder = sink
             control.keyDown(with: event)
             #expect(control.combo == combo)
+            #expect(sink.keyDowns == 1)
+        }
+
+        final class SilentResponder: NSResponder {
+            var keyDowns = 0
+            override func keyDown(with event: NSEvent) { keyDowns += 1 }
         }
 
         @Test func drawRendersWithoutCrashing() {

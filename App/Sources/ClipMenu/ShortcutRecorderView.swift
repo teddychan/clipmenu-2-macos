@@ -7,10 +7,11 @@ import Carbon.HIToolbox
 // Replaces the legacy ShortcutRecorder framework / SRRecorderControl
 // (PrefsWindowController.m:556-613). Captures one key + modifiers, converts to
 // Carbon keyCode + modifier mask (the values RegisterEventHotKey and the legacy
-// `hotKeys` plist use), and asks MainMenuController to rebind + re-register live.
+// `hotKeys` plist use), and asks the menu hot-key bindings to rebind live.
 //
 // A modifier is required (matches the legacy recorder, which rejects bare keys);
-// Escape cancels recording.
+// Escape cancels recording. Delete or Forward Delete alone clears the shortcut,
+// as does the × inside a set recorder (#174), except under the Main Menu guard.
 
 // MARK: - Carbon ⇄ Cocoa helpers
 
@@ -74,32 +75,48 @@ enum KeyComboFormatter {
 @MainActor
 final class ShortcutRecorderControl: NSView {
     /// The current shortcut, or nil when cleared.
-    var combo: HotKeyCenter.Combo? { didSet { needsDisplay = true } }
+    var combo: HotKeyCenter.Combo? { didSet { stateChanged() } }
+
+    /// The × inside the right edge, shown while a shortcut is set.
+    let clearButton = ShortcutClearButton()
+
+    // The control reaches the outside world only through these, so it runs
+    // headlessly in tests. `wire(to:hotKey:rowLabel:)` connects them to a
+    // MenuHotKeyBindings.
+
     /// Applies the rebind and reports the outcome. On a rejection the control keeps
     /// the previous combo, beeps, and briefly shows why (see `keyDown`).
     var onCapture: ((HotKeyCenter.Combo) -> MainMenuController.RebindOutcome)?
+    /// Clears the shortcut; `.refusedMainNeeded` under the Main Menu guard.
+    var onClear: (() -> MenuHotKeyBindings.ClearOutcome)?
+    /// False under the Main Menu guard: the × is drawn disabled and refuses.
+    var isClearAllowed: () -> Bool = { true }
+    /// Called once when capture starts and once when it ends, whichever way.
+    var onBeginRecording: (() -> Void)?
+    var onEndRecording: (() -> Void)?
+    /// The error sound. Tests replace it to count beeps silently.
+    var beep: () -> Void = { NSSound.beep() }
 
     /// Transient rejection message shown in place of the combo for a moment after
     /// a failed capture (e.g. "Already used by History menu"), then cleared.
     private var feedback: String? { didSet { needsDisplay = true } }
     private var feedbackTask: Task<Void, Never>?
 
-    private var isRecording = false {
-        didSet {
-            needsDisplay = true
-            guard oldValue != isRecording else { return }
-            // A registered Carbon hot-key consumes its keystroke system-wide
-            // (the app receives kEventHotKeyPressed, not keyDown), so a
-            // currently-bound combo could never be recorded. Pause the menu
-            // hot-keys for the duration of recording.
-            MainMenuController.shared.setMenuHotKeysSuspended(isRecording)
-        }
-    }
+    /// True while capturing a shortcut. Changed only by `beginRecording` and
+    /// `endRecording`.
+    private(set) var isRecording = false { didSet { stateChanged() } }
 
     init(combo: HotKeyCenter.Combo?) {
         self.combo = combo
         super.init(frame: .zero)
         wantsLayer = true
+        clearButton.owner = self
+        addSubview(clearButton)
+        refreshLocalizedText()
+        stateChanged()
+        linkKeyViews()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(languageChanged), name: .dragonLanguageChanged, object: nil)
     }
 
     @available(*, unavailable)
@@ -107,50 +124,192 @@ final class ShortcutRecorderControl: NSView {
 
     override var acceptsFirstResponder: Bool { true }
 
-    override func mouseDown(with event: NSEvent) {
-        isRecording = true
-        window?.makeFirstResponder(self)
+    /// Redraw and show the × only when a shortcut is set and not capturing.
+    private func stateChanged() {
+        let hidden = combo == nil || isRecording
+        if clearButton.isHidden != hidden {
+            clearButton.isHidden = hidden
+            linkKeyViews()
+        }
+        clearButton.needsDisplay = true
+        needsDisplay = true
     }
 
-    override func resignFirstResponder() -> Bool {
-        isRecording = false
+    @objc private func languageChanged() { refreshLocalizedText() }
+
+    // MARK: Keyboard focus
+
+    // Tab order: this recorder, then its × while shown, then the next row.
+    // Whoever sets either view's next key view (a caller or the window's
+    // automatic loop) sets the row's next; the links are then rebuilt.
+    private weak var rowNextKeyView: NSView?
+
+    override var nextKeyView: NSView? {
+        get { super.nextKeyView }
+        set {
+            if newValue !== clearButton { rowNextKeyView = newValue }
+            linkKeyViews()
+        }
+    }
+
+    /// Called when someone sets the ×'s next key view.
+    fileprivate func clearButtonNextKeyViewSet(_ view: NSView?) {
+        if view !== self { rowNextKeyView = view }
+        linkKeyViews()
+    }
+
+    private func linkKeyViews() {
+        if clearButton.isHidden {
+            super.nextKeyView = rowNextKeyView
+        } else {
+            super.nextKeyView = clearButton
+            clearButton.link(next: rowNextKeyView)
+        }
+    }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 5, yRadius: 5).fill()
+    }
+
+    override var focusRingMaskBounds: NSRect { bounds }
+
+    // MARK: Accessibility
+
+    /// The row's label, e.g. "Main Menu".
+    var accessibilityRowLabel = ""
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func accessibilityLabel() -> String? { accessibilityRowLabel }
+    override func accessibilityValue() -> Any? { displayText }
+    override func accessibilityPerformPress() -> Bool {
+        beginRecording()
         return true
     }
 
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        // If the Settings window closes mid-recording, make sure the global
-        // hot-keys come back.
-        if window == nil { isRecording = false }
+    private func refreshLocalizedText() {
+        clearButton.toolTip = L("Clear Shortcut")
+        needsDisplay = true
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        let side: CGFloat = 16
+        clearButton.frame = NSRect(x: newSize.width - side - 4, y: (newSize.height - side) / 2,
+                                   width: side, height: side)
+    }
+
+    // MARK: Recording session
+
+    /// Start capturing. A registered Carbon hot-key consumes its keystroke
+    /// system-wide, so `onBeginRecording` pauses the menu hot-keys.
+    private func beginRecording() {
+        window?.makeFirstResponder(self)
+        guard !isRecording else { return }
+        isRecording = true
+        if let window {
+            // The window stops being key or closes: end capture, so the
+            // hot-keys come back while the user is elsewhere.
+            let center = NotificationCenter.default
+            center.addObserver(self, selector: #selector(windowEndsRecording),
+                               name: NSWindow.didResignKeyNotification, object: window)
+            center.addObserver(self, selector: #selector(windowEndsRecording),
+                               name: NSWindow.willCloseNotification, object: window)
+            observedWindow = window
+        }
+        onBeginRecording?()
+    }
+
+    /// The one exit from capture. Every way out comes through here, so
+    /// `onEndRecording` runs exactly once per session.
+    private func endRecording() {
+        guard isRecording else { return }
+        isRecording = false
+        if let observedWindow {
+            let center = NotificationCenter.default
+            center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: observedWindow)
+            center.removeObserver(self, name: NSWindow.willCloseNotification, object: observedWindow)
+            self.observedWindow = nil
+        }
+        onEndRecording?()
+    }
+
+    private weak var observedWindow: NSWindow?
+
+    @objc private func windowEndsRecording(_ note: Notification) { endRecording() }
+
+    override func mouseDown(with event: NSEvent) {
+        beginRecording()
+    }
+
+    override func resignFirstResponder() -> Bool {
+        endRecording()
+        return true
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        // Leaving the window mid-recording: make sure the hot-keys come back.
+        if newWindow !== window { endRecording() }
     }
 
     override func keyDown(with event: NSEvent) {
-        guard isRecording else { super.keyDown(with: event); return }
+        guard isRecording else {
+            // Space or Return on the focused recorder starts capture, as a click
+            // does. Focus alone never does.
+            let isActivation = [kVK_Space, kVK_Return, kVK_ANSI_KeypadEnter].contains(Int(event.keyCode))
+            if isActivation && KeyComboFormatter.carbonModifiers(from: event.modifierFlags) == 0 {
+                beginRecording()
+            } else {
+                super.keyDown(with: event)
+            }
+            return
+        }
 
         if event.keyCode == UInt16(kVK_Escape) {
-            isRecording = false
+            endRecording()
             return
         }
 
         let modifiers = KeyComboFormatter.carbonModifiers(from: event.modifierFlags)
+        let isDelete = event.keyCode == UInt16(kVK_Delete) || event.keyCode == UInt16(kVK_ForwardDelete)
+        if modifiers == 0 && isDelete {
+            // Clear and stop; under the Main Menu guard beep and keep recording,
+            // as for any other bare key.
+            if requestClear() { endRecording() }
+            return
+        }
         guard modifiers != 0 else {
-            NSSound.beep() // legacy recorder requires a modifier
+            beep() // legacy recorder requires a modifier
             return
         }
 
         let newCombo = HotKeyCenter.Combo(keyCode: UInt32(event.keyCode), modifiers: modifiers)
-        isRecording = false
+        endRecording()
         switch onCapture?(newCombo) ?? .registrationFailed {
         case .bound:
             feedback = nil
             combo = newCombo
         case .conflict(let other):
-            NSSound.beep()
+            beep()
             showFeedback(String(format: L("Already used by %@"), other.localizedName))
         case .registrationFailed:
-            NSSound.beep()
+            beep()
             showFeedback(L("Shortcut unavailable"))
         }
+    }
+
+    /// Clear the shortcut. Refused under the Main Menu guard: beep, nothing
+    /// stored. Returns whether it cleared.
+    @discardableResult
+    func requestClear() -> Bool {
+        guard isClearAllowed(), onClear?() == .cleared else {
+            beep()
+            return false
+        }
+        feedback = nil
+        combo = nil
+        return true
     }
 
     /// Show `message` in place of the combo, then clear it after a short delay so
@@ -170,6 +329,43 @@ final class ShortcutRecorderControl: NSView {
         combo.map(KeyComboFormatter.displayString(for:)) ?? L("Record Shortcut")
     }
 
+    /// What the field shows now: the capture prompt, transient feedback, or
+    /// `displayText`.
+    var shownText: String {
+        isRecording ? L("Type shortcut…") : (feedback ?? displayText)
+    }
+
+    // MARK: Following the bindings
+
+    private weak var followedBindings: MenuHotKeyBindings?
+    private var followedHotKey: MainMenuController.MenuHotKey?
+
+    /// Track `hotKey` in `bindings`: refresh now and on every change.
+    func follow(_ bindings: MenuHotKeyBindings, hotKey: MainMenuController.MenuHotKey) {
+        let center = NotificationCenter.default
+        if let old = followedBindings {
+            center.removeObserver(self, name: MenuHotKeyBindings.didChangeNotification, object: old)
+        }
+        followedBindings = bindings
+        followedHotKey = hotKey
+        center.addObserver(self, selector: #selector(bindingsChanged),
+                           name: MenuHotKeyBindings.didChangeNotification, object: bindings)
+        refreshFromBindings()
+    }
+
+    @objc private func bindingsChanged(_ note: Notification) { refreshFromBindings() }
+
+    /// Show the row's stored binding, the guard state and any feedback
+    /// posted for the row.
+    func refreshFromBindings() {
+        guard let bindings = followedBindings, let hotKey = followedHotKey else { return }
+        combo = bindings.currentCombo(for: hotKey)
+        clearButton.needsDisplay = true
+        if let posted = bindings.takeFeedback(for: hotKey) {
+            showFeedback(posted.localizedText)
+        }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 5, yRadius: 5)
         (isRecording ? NSColor.controlAccentColor.withAlphaComponent(0.15) : NSColor.controlBackgroundColor).setFill()
@@ -177,11 +373,9 @@ final class ShortcutRecorderControl: NSView {
         (isRecording ? NSColor.controlAccentColor : NSColor.separatorColor).setStroke()
         path.stroke()
 
-        let text = isRecording
-            ? L("Type shortcut…")
-            : (feedback ?? displayText)
-        let color: NSColor = feedback != nil ? .systemRed
-            : (combo == nil && !isRecording ? .secondaryLabelColor : .labelColor)
+        let text = shownText
+        let color: NSColor = isRecording ? .labelColor
+            : (feedback != nil ? .systemRed : (combo == nil ? .secondaryLabelColor : .labelColor))
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
             .foregroundColor: color,
@@ -193,20 +387,145 @@ final class ShortcutRecorderControl: NSView {
     }
 }
 
+// MARK: - Wiring to the bindings
+
+extension ShortcutRecorderControl {
+    /// The row's label without its trailing colon ("Main Menu:" → "Main Menu").
+    static func rowLabel(for hotKey: MainMenuController.MenuHotKey) -> String {
+        let key: String
+        switch hotKey {
+        case .main: key = "Main Menu:"
+        case .history: key = "History Menu:"
+        case .snippets: key = "Snippets Menu:"
+        }
+        return L(key).trimmingCharacters(in: CharacterSet(charactersIn: ":：").union(.whitespaces))
+    }
+
+    /// Connect this control to `hotKey` in `bindings`: capture rebinds, the ×
+    /// and Delete clear, the Main Menu guard disables clearing, and capture
+    /// pauses every hot-key until it ends. The control then follows the
+    /// bindings live, showing any feedback posted for its row.
+    func wire(to bindings: MenuHotKeyBindings, hotKey: MainMenuController.MenuHotKey, rowLabel: String? = nil) {
+        accessibilityRowLabel = rowLabel ?? Self.rowLabel(for: hotKey)
+        onCapture = { combo in bindings.rebind(hotKey, to: combo) }
+        onClear = { bindings.clear(hotKey) }
+        isClearAllowed = { !(hotKey == .main && bindings.isMainRequired) }
+        onBeginRecording = { bindings.setSuspended(true) }
+        onEndRecording = { bindings.setSuspended(false) }
+        follow(bindings, hotKey: hotKey)
+    }
+}
+
+// MARK: - Clear button (×)
+
+/// The × inside a set recorder. A real control of its own: clicking it clears
+/// without starting a recording. Under the Main Menu guard it is drawn pale,
+/// reported disabled, and refuses with a beep.
+@MainActor
+final class ShortcutClearButton: NSView {
+    weak var owner: ShortcutRecorderControl?
+
+    private var isHovered = false { didSet { needsDisplay = true } }
+
+    // Darker on hover.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovered = true }
+    override func mouseExited(with event: NSEvent) { isHovered = false }
+
+    /// True under the Main Menu guard. Read live from the owner.
+    var isRefused: Bool { !(owner?.isClearAllowed() ?? true) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let color: NSColor = isRefused ? .quaternaryLabelColor
+            : (isHovered ? .secondaryLabelColor : .tertiaryLabelColor)
+        let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
+            .applying(.init(paletteColors: [color]))
+        guard let image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(config) else { return }
+        let size = image.size
+        image.draw(in: NSRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
+                              width: size.width, height: size.height))
+    }
+
+    /// Clear through the owner, which beeps when the guard refuses.
+    private func activate() {
+        owner?.requestClear()
+    }
+
+    // MARK: Mouse and keyboard
+
+    private var isPressed = false
+
+    override var acceptsFirstResponder: Bool { !isHidden }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override var nextKeyView: NSView? {
+        get { super.nextKeyView }
+        set {
+            if let owner { owner.clearButtonNextKeyViewSet(newValue) } else { super.nextKeyView = newValue }
+        }
+    }
+
+    /// Set by the owner's key-view links.
+    fileprivate func link(next view: NSView?) { super.nextKeyView = view }
+
+    override func drawFocusRingMask() { NSBezierPath(ovalIn: bounds.insetBy(dx: 1, dy: 1)).fill() }
+    override var focusRingMaskBounds: NSRect { bounds }
+
+    // Handled here so a click on the × never reaches the recorder and starts
+    // a recording. Activates on release inside, like a standard button.
+    override func mouseDown(with event: NSEvent) { isPressed = true }
+
+    override func mouseUp(with event: NSEvent) {
+        defer { isPressed = false }
+        guard isPressed, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        activate()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == UInt16(kVK_Space),
+           KeyComboFormatter.carbonModifiers(from: event.modifierFlags) == 0 {
+            activate()
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+
+    // MARK: Accessibility
+
+    override func isAccessibilityElement() -> Bool { !isHidden }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func accessibilityLabel() -> String? { L("Clear Shortcut") }
+    override func isAccessibilityEnabled() -> Bool { !isRefused }
+    override func accessibilityPerformPress() -> Bool {
+        activate()
+        return true
+    }
+}
+
 // MARK: - SwiftUI wrapper
 
+/// The recorder for one menu hot-key, wired to the app's live bindings. Used by
+/// Settings › Shortcuts and onboarding step 4.
 struct ShortcutRecorder: NSViewRepresentable {
     let hotKey: MainMenuController.MenuHotKey
+    /// The accessibility label; defaults to the row's label ("Main Menu").
+    var rowLabel: String? = nil
 
     func makeNSView(context: Context) -> ShortcutRecorderControl {
-        let view = ShortcutRecorderControl(combo: MainMenuController.shared.currentCombo(for: hotKey))
-        view.onCapture = { combo in
-            MainMenuController.shared.rebind(hotKey, to: combo)
-        }
+        let view = ShortcutRecorderControl(combo: nil)
+        view.wire(to: MainMenuController.shared.hotKeyBindings, hotKey: hotKey, rowLabel: rowLabel)
         return view
     }
 
     func updateNSView(_ nsView: ShortcutRecorderControl, context: Context) {
-        nsView.combo = MainMenuController.shared.currentCombo(for: hotKey)
+        nsView.accessibilityRowLabel = rowLabel ?? ShortcutRecorderControl.rowLabel(for: hotKey)
+        nsView.refreshFromBindings()
     }
 }
