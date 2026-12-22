@@ -100,8 +100,8 @@ extension ShortcutRecorderViewCoverageTests {
         typealias Kit = ShortcutRecorderTestKit
         typealias MenuHotKey = MainMenuController.MenuHotKey
 
-        /// Restore Defaults leaves History "Shortcut unavailable" pending:
-        /// History was cleared and its default refuses to register.
+        /// Restore Defaults posts History "Shortcut unavailable" before the
+        /// pane exists: History was cleared and its default refuses to register.
         private func pendHistoryFeedback(_ harness: RecorderBindingsHarness) {
             harness.bindings.registerAll()
             harness.bindings.clear(.history)
@@ -144,7 +144,7 @@ extension ShortcutRecorderViewCoverageTests {
                 defer { pane.close() }
                 pane.expectSettles()
 
-                harness.bindings.postFeedback(.unavailable, for: .snippets)
+                harness.bindings.postFeedback(.unavailable, for: .snippets, origin: .onboarding)
                 #expect(pane.recorder(labelled: "Snippets menu")?.shownText == "Shortcut unavailable")
                 pane.expectSettles()
             }
@@ -192,19 +192,6 @@ extension ShortcutRecorderViewCoverageTests {
                 history.refreshFromBindings()
                 let wasInvalidated = invalidated.load(ordering: .relaxed)
                 #expect(!wasInvalidated)
-            }
-        }
-
-        @Test func feedbackPostedBeforeTheRowExistedWaitsForTheNextChange() {
-            Kit.inLanguage(.en) {
-                let harness = RecorderBindingsHarness(iconInstalled: true)
-                pendHistoryFeedback(harness)
-                let history = harness.control(for: .history)
-                history.refreshFromBindings()
-                #expect(history.shownText == "Record Shortcut")
-                harness.bindings.changed()
-                #expect(history.shownText == "Shortcut unavailable")
-                #expect(harness.bindings.takeFeedback(for: .history) == nil)
             }
         }
     }

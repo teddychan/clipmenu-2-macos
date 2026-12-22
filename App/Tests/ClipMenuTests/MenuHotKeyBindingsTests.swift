@@ -245,12 +245,14 @@ struct MenuHotKeyBindingsTests {
         #expect(posts == 2)
     }
 
-    @Test func pendingFeedbackIsTakenOnce() {
+    @Test func postedFeedbackIsDeliveredOnceToItsRowAndPane() {
         let h = Harness()
-        h.bindings.postFeedback(.alreadyUsedBy(.main), for: .history)
-        #expect(h.bindings.takeFeedback(for: .snippets) == nil)
-        #expect(h.bindings.takeFeedback(for: .history) == .alreadyUsedBy(.main))
-        #expect(h.bindings.takeFeedback(for: .history) == nil)
+        let log = FeedbackLog(h.bindings)
+        h.bindings.postFeedback(.alreadyUsedBy(.main), for: .history, origin: .onboarding)
+        h.bindings.changed()
+        #expect(log.feedback(for: .snippets, origin: .onboarding) == nil)
+        #expect(log.feedback(for: .history, origin: .settings) == nil)
+        #expect(log.feedback(for: .history, origin: .onboarding) == .alreadyUsedBy(.main))
     }
 
     // MARK: 5. Main guard (way-in invariant)

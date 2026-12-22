@@ -192,11 +192,12 @@ struct MenuHotKeyRepairTests {
 
         h.bindings.setSuspended(true)
         h.registrar.refused = [HK.altK]
+        let log = FeedbackLog(h.bindings)
         h.bindings.setSuspended(false)
         #expect(!h.bindings.isLive(.snippets))
         #expect(h.entry(.snippets) == HK.plist(HK.altK))
-        #expect(h.bindings.takeFeedback(for: .snippets) == .unavailable)
-        #expect(h.bindings.takeFeedback(for: .history) == nil)
+        #expect(log.feedback(for: .snippets) == .unavailable)
+        #expect(log.feedback(for: .history) == nil)
         #expect(h.bindings.isLive(.main))
     }
 }

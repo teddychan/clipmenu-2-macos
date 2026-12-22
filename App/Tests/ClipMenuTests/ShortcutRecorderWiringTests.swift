@@ -87,10 +87,12 @@ final class RecorderBindingsHarness {
 
     deinit { UserDefaults().removePersistentDomain(forName: suite) }
 
-    /// A control wired to these bindings, its beeps counted in `beeps`.
-    func control(for hotKey: MainMenuController.MenuHotKey, rowLabel: String? = nil) -> ShortcutRecorderControl {
+    /// A control wired to these bindings as `placement`'s pane wires it, its
+    /// beeps counted in `beeps`.
+    func control(for hotKey: MainMenuController.MenuHotKey, rowLabel: String? = nil,
+                 placement: ShortcutRecorderPlacement = .settings) -> ShortcutRecorderControl {
         let control = ShortcutRecorderControl(combo: nil)
-        control.wire(to: bindings, hotKey: hotKey, rowLabel: rowLabel)
+        control.wire(to: bindings, hotKey: hotKey, rowLabel: rowLabel, placement: placement)
         control.beep = { [weak self] in self?.beeps += 1 }
         return control
     }
@@ -237,7 +239,7 @@ extension ShortcutRecorderViewCoverageTests {
             #expect(!history.clearButton.isHidden)
         }
 
-        @Test func postedFeedbackShowsInTheRowThenIsTaken() {
+        @Test func postedFeedbackShowsInTheRowOnly() {
             Kit.inLanguage(.en) {
                 let harness = RecorderBindingsHarness(iconInstalled: true)
                 let history = harness.control(for: .history)
@@ -245,7 +247,6 @@ extension ShortcutRecorderViewCoverageTests {
                 harness.bindings.postFeedback(.alreadyUsedBy(.main), for: .history)
                 #expect(history.shownText == "Already used by Main menu")
                 #expect(main.shownText == main.displayText)
-                #expect(harness.bindings.takeFeedback(for: .history) == nil)
             }
         }
 

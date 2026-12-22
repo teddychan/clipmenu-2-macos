@@ -347,6 +347,8 @@ final class ShortcutRecorderControl: NSView {
 
     private weak var followedBindings: MenuHotKeyBindings?
     private var followedHotKey: MainMenuController.MenuHotKey?
+    /// The pane this recorder is in: it shows only feedback addressed there.
+    private(set) var placement: ShortcutRecorderPlacement = .settings
 
     /// Track `hotKey` in `bindings`: refresh now and on every change.
     func follow(_ bindings: MenuHotKeyBindings, hotKey: MainMenuController.MenuHotKey) {
@@ -361,12 +363,13 @@ final class ShortcutRecorderControl: NSView {
         refreshFromBindings()
     }
 
-    /// A change was posted: refresh, and show any feedback posted for the
-    /// row. Feedback is taken only here, never during a SwiftUI update.
+    /// A change was posted: refresh, and show any feedback it carries for the
+    /// row in this recorder's pane. Feedback arrives only here, never during a
+    /// SwiftUI update.
     @objc private func bindingsChanged(_ note: Notification) {
         refreshFromBindings()
-        if let bindings = followedBindings, let hotKey = followedHotKey,
-           let posted = bindings.takeFeedback(for: hotKey) {
+        if let hotKey = followedHotKey,
+           let posted = MenuHotKeyBindings.feedback(in: note, for: hotKey, origin: placement) {
             showFeedback(posted.localizedText)
         }
     }
@@ -420,13 +423,16 @@ extension ShortcutRecorderControl {
     /// Connect this control to `hotKey` in `bindings`: capture rebinds, the ×
     /// and Delete clear, the Main Menu guard disables clearing, and capture
     /// pauses every hot-key until it ends. The control then follows the
-    /// bindings live, showing any feedback posted for its row.
-    func wire(to bindings: MenuHotKeyBindings, hotKey: MainMenuController.MenuHotKey, rowLabel: String? = nil) {
+    /// bindings live, showing any feedback posted for its row in `placement`'s
+    /// pane.
+    func wire(to bindings: MenuHotKeyBindings, hotKey: MainMenuController.MenuHotKey, rowLabel: String? = nil,
+              placement: ShortcutRecorderPlacement = .settings) {
         accessibilityRowLabel = rowLabel ?? Self.rowLabel(for: hotKey)
+        self.placement = placement
         onCapture = { combo in bindings.rebind(hotKey, to: combo) }
         onClear = { bindings.clear(hotKey) }
         isClearAllowed = { !(hotKey == .main && bindings.isMainRequired) }
-        onBeginRecording = { bindings.setSuspended(true) }
+        onBeginRecording = { bindings.setSuspended(true, origin: placement) }
         onEndRecording = { bindings.setSuspended(false) }
         follow(bindings, hotKey: hotKey)
     }
@@ -564,7 +570,7 @@ enum ShortcutRecorderPlacement: CaseIterable, CustomStringConvertible {
                                 bindings: MenuHotKeyBindings) -> ShortcutRecorderControl {
         let control = ShortcutRecorderControl(combo: nil)
         control.setFrameSize(size)
-        control.wire(to: bindings, hotKey: hotKey, rowLabel: rowLabel(for: hotKey))
+        control.wire(to: bindings, hotKey: hotKey, rowLabel: rowLabel(for: hotKey), placement: self)
         return control
     }
 }

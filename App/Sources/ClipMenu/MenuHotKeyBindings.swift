@@ -71,7 +71,8 @@ final class MenuHotKeyBindings {
     typealias Combo = HotKeyCenter.Combo
 
     /// Posted (object: the bindings) after any stored or live binding changes or
-    /// feedback is posted, for AppKit views such as the recorder.
+    /// feedback is posted, for AppKit views such as the recorder. Feedback
+    /// travels in the notification itself (`feedback(in:for:origin:)`).
     static let didChangeNotification = Notification.Name("MenuHotKeyBindingsDidChange")
 
     /// A validated `hotKeys` entry. `unset` covers both missing and unreadable.
@@ -87,7 +88,8 @@ final class MenuHotKeyBindings {
     }
 
     /// Transient text for a row's recorder, posted by a bulk change such as
-    /// Restore Defaults and shown once by that row.
+    /// Restore Defaults and shown once by that row in the pane that made the
+    /// change.
     enum Feedback: Equatable {
         case alreadyUsedBy(MenuHotKey)
         case unavailable
@@ -112,10 +114,11 @@ final class MenuHotKeyBindings {
     // SwiftUI update must never count as reading observed state.
     /// What is registered right now, per row. Absent = not live.
     @ObservationIgnored private var liveCombos: [MenuHotKey: Combo] = [:]
-    /// Feedback waiting for its row's recorder, taken when `changed()` posts.
-    @ObservationIgnored private var pendingFeedback: [MenuHotKey: Feedback] = [:]
     /// Between beginRecording and endRecording: every row is released on purpose.
     @ObservationIgnored private var isRecording = false
+    /// The pane whose recorder started the recording, told of rows that fail
+    /// to come back when it ends.
+    @ObservationIgnored private var recordingOrigin: ShortcutRecorderPlacement = .settings
     /// Inside loadAndRepair, before the rows are registered.
     @ObservationIgnored private var isLoading = false
     /// Inside repairWayIn, so a reveal that hides the icon again can't recurse.
@@ -328,13 +331,15 @@ final class MenuHotKeyBindings {
 
     /// Pause every row while a recorder captures (a live Carbon hot-key swallows
     /// its own keystroke); resuming re-registers from storage.
-    func setSuspended(_ suspended: Bool) {
-        if suspended { beginRecording() } else { endRecording() }
+    /// `origin`: the pane whose recorder captures.
+    func setSuspended(_ suspended: Bool, origin: ShortcutRecorderPlacement = .settings) {
+        if suspended { beginRecording(origin: origin) } else { endRecording() }
     }
 
-    /// Release every row while a recorder captures.
-    func beginRecording() {
+    /// Release every row while a recorder of `origin`'s pane captures.
+    func beginRecording(origin: ShortcutRecorderPlacement = .settings) {
         isRecording = true
+        recordingOrigin = origin
         for hotKey in MenuHotKey.allCases { release(hotKey) }
         changed()
     }
@@ -342,12 +347,15 @@ final class MenuHotKeyBindings {
     /// The single exit from recording: re-register every row, then check the way
     /// in. Main failing while the icon is absent reveals the icon at once (and
     /// stores Show once it is visible), else gives Main its default; any row
-    /// that fails keeps its stored combo and is told "Shortcut unavailable".
+    /// that fails keeps its stored combo and is told "Shortcut unavailable" in
+    /// the pane that recorded.
     func endRecording() {
         isRecording = false
         registerAll()
-        for hotKey in MenuHotKey.allCases where currentCombo(for: hotKey) != nil && !isLive(hotKey) {
-            postFeedback(.unavailable, for: hotKey)
+        let failed = MenuHotKey.allCases.filter { currentCombo(for: $0) != nil && !isLive($0) }
+        if !failed.isEmpty {
+            changed(feedback: Dictionary(uniqueKeysWithValues: failed.map { ($0, Feedback.unavailable) }),
+                    origin: recordingOrigin)
         }
         automaticReveals = 0
         repairWayIn(.iconFirst)
@@ -429,9 +437,12 @@ final class MenuHotKeyBindings {
     /// default replaces its old binding only if it registers; otherwise Main
     /// keeps its old combo. Then History and Snippets: a row whose default Main
     /// still holds is stored cleared; any other failure clears the row too.
+    /// Rows that didn't get their default are told why in `origin`'s pane (the
+    /// button is in Settings).
     @discardableResult
-    func restoreDefaults() -> Bool {
+    func restoreDefaults(origin: ShortcutRecorderPlacement = .settings) -> Bool {
         guard !isAtDefaults else { return false }
+        var feedback: [MenuHotKey: Feedback] = [:]
         release(.history)
         release(.snippets)
 
@@ -439,34 +450,44 @@ final class MenuHotKeyBindings {
             store(.unset, for: .main)
             automaticReveals = 0
         } else {
-            pendingFeedback[.main] = .unavailable
+            feedback[.main] = .unavailable
         }
         let mainCombo = currentCombo(for: .main)
         for hotKey in [MenuHotKey.history, .snippets] {
             if mainCombo == hotKey.defaultCombo {
                 store(.cleared, for: hotKey)
-                pendingFeedback[hotKey] = .alreadyUsedBy(.main)
+                feedback[hotKey] = .alreadyUsedBy(.main)
             } else if register(hotKey.defaultCombo, for: hotKey) {
                 store(.unset, for: hotKey)
             } else {
                 store(.cleared, for: hotKey)
-                pendingFeedback[hotKey] = .unavailable
+                feedback[hotKey] = .unavailable
             }
         }
-        changed()
+        changed(feedback: feedback, origin: origin)
         return true
     }
 
     // MARK: Feedback
 
-    func postFeedback(_ feedback: Feedback, for hotKey: MenuHotKey) {
-        pendingFeedback[hotKey] = feedback
-        changed()
+    // Feedback is carried by the change notification that announces it and
+    // kept nowhere else: only recorders of the pane it is addressed to, alive
+    // when it is posted, can show it. Feedback nobody showed then is gone, so
+    // it can never appear later (a pane reopened, another change posted).
+
+    private static let feedbackKey = "feedback"
+    private static let originKey = "origin"
+
+    /// Tell `hotKey`'s recorder in `origin`'s pane `feedback`, once.
+    func postFeedback(_ feedback: Feedback, for hotKey: MenuHotKey, origin: ShortcutRecorderPlacement = .settings) {
+        changed(feedback: [hotKey: feedback], origin: origin)
     }
 
-    /// The row's pending feedback, removed once taken.
-    func takeFeedback(for hotKey: MenuHotKey) -> Feedback? {
-        pendingFeedback.removeValue(forKey: hotKey)
+    /// The feedback `note` carries for `hotKey`'s recorder in `origin`'s pane.
+    static func feedback(in note: Notification, for hotKey: MenuHotKey,
+                         origin: ShortcutRecorderPlacement) -> Feedback? {
+        guard note.userInfo?[originKey] as? ShortcutRecorderPlacement == origin else { return nil }
+        return (note.userInfo?[feedbackKey] as? [MenuHotKey: Feedback])?[hotKey]
     }
 
     // MARK: Internals (shared with Restore Defaults and launch repair)
@@ -496,9 +517,11 @@ final class MenuHotKeyBindings {
         defaults.set(all, forKey: PreferenceKeys.hotKeys)
     }
 
-    /// Bump the revision and tell AppKit observers.
-    func changed() {
+    /// Bump the revision and tell AppKit observers, with any `feedback` for
+    /// `origin`'s pane.
+    func changed(feedback: [MenuHotKey: Feedback] = [:], origin: ShortcutRecorderPlacement = .settings) {
         revision &+= 1
-        NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
+        let info: [String: Any]? = feedback.isEmpty ? nil : [Self.feedbackKey: feedback, Self.originKey: origin]
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: self, userInfo: info)
     }
 }

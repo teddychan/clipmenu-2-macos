@@ -57,6 +57,40 @@ enum HK {
     }
 }
 
+/// The feedback the bindings deliver with their change notifications, as a
+/// recorder of each pane would receive it. Create it before the change.
+@MainActor
+final class FeedbackLog: NSObject {
+    typealias MenuHotKey = MainMenuController.MenuHotKey
+    private(set) var delivered: [(origin: ShortcutRecorderPlacement, hotKey: MenuHotKey,
+                                  feedback: MenuHotKeyBindings.Feedback)] = []
+
+    init(_ bindings: MenuHotKeyBindings) {
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(changed),
+                                               name: MenuHotKeyBindings.didChangeNotification, object: bindings)
+    }
+
+    @objc private func changed(_ note: Notification) {
+        for origin in ShortcutRecorderPlacement.allCases {
+            for hotKey in MenuHotKey.allCases {
+                if let feedback = MenuHotKeyBindings.feedback(in: note, for: hotKey, origin: origin) {
+                    delivered.append((origin, hotKey, feedback))
+                }
+            }
+        }
+    }
+
+    /// The feedback delivered for `hotKey` to `origin`'s pane, nil if none;
+    /// fails if more than one was.
+    func feedback(for hotKey: MenuHotKey, origin: ShortcutRecorderPlacement = .settings,
+                  sourceLocation: SourceLocation = #_sourceLocation) -> MenuHotKeyBindings.Feedback? {
+        let matching = delivered.filter { $0.origin == origin && $0.hotKey == hotKey }
+        #expect(matching.count <= 1, sourceLocation: sourceLocation)
+        return matching.first?.feedback
+    }
+}
+
 @Suite @MainActor
 struct MenuHotKeyRestoreDefaultsTests {
 
@@ -95,6 +129,7 @@ struct MenuHotKeyRestoreDefaultsTests {
         #expect(h.registrar.held == [.main: HK.history, .history: HK.main, .snippets: HK.snippets])
         let before = h.registrar.log.count
 
+        let log = FeedbackLog(h.bindings)
         #expect(h.bindings.restoreDefaults())
         #expect(Array(h.registrar.log[before...]) == [
             "unregister HistoryMenu", "unregister SnippetsMenu",
@@ -102,9 +137,9 @@ struct MenuHotKeyRestoreDefaultsTests {
         ])
         #expect(h.registrar.held == [.main: HK.main, .history: HK.history, .snippets: HK.snippets])
         #expect(h.bindings.isAtDefaults)
-        #expect(h.bindings.takeFeedback(for: .main) == nil)
-        #expect(h.bindings.takeFeedback(for: .history) == nil)
-        #expect(h.bindings.takeFeedback(for: .snippets) == nil)
+        #expect(log.feedback(for: .main) == nil)
+        #expect(log.feedback(for: .history) == nil)
+        #expect(log.feedback(for: .snippets) == nil)
         #expect(h.noComboDoubled)
     }
 
@@ -115,12 +150,13 @@ struct MenuHotKeyRestoreDefaultsTests {
         h.bindings.registerAll()
         h.registrar.refused = [HK.main]
 
+        let log = FeedbackLog(h.bindings)
         #expect(h.bindings.restoreDefaults())
         #expect(h.registrar.held[.main] == HK.altK)
         #expect(h.bindings.liveCombo(for: .main) == HK.altK)
         #expect(h.entry(.main) == HK.plist(HK.altK))
         #expect(!h.bindings.isCleared(.main))
-        #expect(h.bindings.takeFeedback(for: .main) == .unavailable)
+        #expect(log.feedback(for: .main) == .unavailable)
         #expect(h.registrar.held[.history] == HK.history)
         #expect(h.registrar.held[.snippets] == HK.snippets)
         #expect(h.installs == 0)
@@ -132,12 +168,13 @@ struct MenuHotKeyRestoreDefaultsTests {
         h.bindings.registerAll()
         h.registrar.refused = [HK.history]
 
+        let log = FeedbackLog(h.bindings)
         #expect(h.bindings.restoreDefaults())
         #expect(h.entry(.history) == ["cleared": 1])
         #expect(h.bindings.isCleared(.history))
         #expect(!h.bindings.isLive(.history))
         #expect(h.registrar.held[.history] == nil)
-        #expect(h.bindings.takeFeedback(for: .history) == .unavailable)
+        #expect(log.feedback(for: .history) == .unavailable)
         #expect(h.registrar.held[.main] == HK.main)
         #expect(h.registrar.held[.snippets] == HK.snippets)
         #expect(h.noComboDoubled)
@@ -150,15 +187,16 @@ struct MenuHotKeyRestoreDefaultsTests {
         h.bindings.registerAll()
         h.registrar.refused = [HK.main]   // another app takes ⇧⌘V once History lets go
 
+        let log = FeedbackLog(h.bindings)
         #expect(h.bindings.restoreDefaults())
         #expect(h.registrar.held[.main] == HK.history)
         #expect(h.bindings.isLive(.main))
         #expect(h.entry(.main) == HK.plist(HK.history))
-        #expect(h.bindings.takeFeedback(for: .main) == .unavailable)
+        #expect(log.feedback(for: .main) == .unavailable)
 
         #expect(h.entry(.history) == ["cleared": 1])
         #expect(!h.bindings.isLive(.history))
-        #expect(h.bindings.takeFeedback(for: .history) == .alreadyUsedBy(.main))
+        #expect(log.feedback(for: .history) == .alreadyUsedBy(.main))
 
         #expect(h.registrar.held[.snippets] == HK.snippets)
         #expect(h.entry(.snippets) == nil)
