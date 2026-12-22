@@ -116,6 +116,23 @@ final class MenuHotKeyBindings {
     /// Inside repairWayIn, so a reveal that hides the icon again can't recurse.
     @ObservationIgnored private var isRepairing = false
 
+    /// How many times in a row a hide may be answered by revealing the icon
+    /// again, so an icon that keeps hiding a moment after each reveal can't
+    /// loop forever.
+    static let automaticRevealLimit = 3
+    /// Reveals made in answer to a hide since the last reset (launch or
+    /// restore, the end of a recording, choosing Show, Main getting a combo).
+    @ObservationIgnored private var automaticReveals = 0
+
+    /// The order a way-in repair tries its two remedies in (spec #174).
+    enum RepairOrder {
+        /// Launch, restore and a hide: Main's default first, then the icon.
+        case mainDefaultFirst
+        /// The end of a recording and choosing Show: the icon first, then
+        /// Main's default.
+        case iconFirst
+    }
+
     init(registrar: MenuHotKeyRegistrar, defaults: UserDefaults = .standard, wayIn: WayInGateway = .unavailable) {
         self.registrar = registrar
         self.defaults = defaults
@@ -218,7 +235,8 @@ final class MenuHotKeyBindings {
         }
         registerAll()
         isLoading = false
-        repairWayIn()
+        automaticReveals = 0
+        repairWayIn(.mainDefaultFirst)
     }
 
     /// The icon was hidden or shown (the user dragged it out of the menu bar, or
@@ -226,35 +244,51 @@ final class MenuHotKeyBindings {
     /// as a way in, repair at once. A recording in progress repairs when it
     /// ends, so capture stays unobstructed.
     func iconVisibilityChanged() {
-        if !isRecording && !isLoading { repairWayIn() }
+        if !isRecording && !isLoading { repairWayIn(.mainDefaultFirst, answeringAHide: true) }
         changed()
     }
 
-    /// If neither the icon is visible nor Main is live: give Main its default
-    /// (⇧⌘V) when no other row holds it and it registers, else show the icon.
-    private func repairWayIn() {
+    /// The one way-in repair. If neither the icon is visible nor Main is live,
+    /// try both remedies once each, in `order`, re-reading the way in after
+    /// each: give Main its default ⇧⌘V (when no other row holds it), and
+    /// reveal the icon. If both fail nothing more can be done now; the state
+    /// stays truthful (Main required, clearing Main and None refused).
+    ///
+    /// `answeringAHide`: the repair answers the icon being hidden. Such reveals
+    /// count toward `automaticRevealLimit`; at the limit only Main is tried.
+    private func repairWayIn(_ order: RepairOrder, answeringAHide: Bool = false) {
         guard !isRepairing, !hasWayIn else { return }
         isRepairing = true
         defer { isRepairing = false }
-        let mainDefault = MenuHotKey.main.defaultCombo
-        let heldByAnotherRow = MenuHotKey.allCases.contains { $0 != .main && currentCombo(for: $0) == mainDefault }
-        if !heldByAnotherRow && register(mainDefault, for: .main) {
-            store(.unset, for: .main)
-            changed()
-        } else {
-            installIconAsLastResort()
-        }
+        let remedies: [() -> Void] = order == .mainDefaultFirst
+            ? [giveMainItsDefault, { self.revealIcon(answeringAHide: answeringAHide) }]
+            : [{ self.revealIcon(answeringAHide: answeringAHide) }, giveMainItsDefault]
+        for remedy in remedies where !hasWayIn { remedy() }
+        changed()
     }
 
     /// The way-in invariant on live state: the icon is visible or Main is live.
     private var hasWayIn: Bool { wayIn.isIconVisible() || isLive(.main) }
 
-    /// The only automatic change to General: store Show and put the icon in the
-    /// menu bar now. The way in is re-read afterwards, never assumed.
-    private func installIconAsLastResort() {
-        defaults.set(1, forKey: PreferenceKeys.showStatusItem)
+    /// Remedy: Main on its default ⇧⌘V, stored, if no other row holds it and
+    /// it registers.
+    private func giveMainItsDefault() {
+        let mainDefault = MenuHotKey.main.defaultCombo
+        let heldByAnotherRow = MenuHotKey.allCases.contains { $0 != .main && currentCombo(for: $0) == mainDefault }
+        guard !heldByAnotherRow, register(mainDefault, for: .main) else { return }
+        store(.unset, for: .main)
+        automaticReveals = 0
+    }
+
+    /// Remedy: put the icon in the menu bar now. Show (the only automatic
+    /// change to General) is stored only once the icon is really visible.
+    private func revealIcon(answeringAHide: Bool) {
+        if answeringAHide {
+            guard automaticReveals < Self.automaticRevealLimit else { return }
+            automaticReveals += 1
+        }
         _ = wayIn.revealIcon()
-        changed()
+        if wayIn.isIconVisible() { defaults.set(1, forKey: PreferenceKeys.showStatusItem) }
     }
 
     /// Pause every row while a recorder captures (a live Carbon hot-key swallows
@@ -271,16 +305,17 @@ final class MenuHotKeyBindings {
     }
 
     /// The single exit from recording: re-register every row, then check the way
-    /// in. Main failing while the icon is absent installs the icon at once (and
-    /// stores Show); any row that fails keeps its stored combo and is told
-    /// "Shortcut unavailable".
+    /// in. Main failing while the icon is absent reveals the icon at once (and
+    /// stores Show once it is visible), else gives Main its default; any row
+    /// that fails keeps its stored combo and is told "Shortcut unavailable".
     func endRecording() {
         isRecording = false
         registerAll()
         for hotKey in MenuHotKey.allCases where currentCombo(for: hotKey) != nil && !isLive(hotKey) {
             postFeedback(.unavailable, for: hotKey)
         }
-        if !hasWayIn { installIconAsLastResort() }
+        automaticReveals = 0
+        repairWayIn(.iconFirst)
     }
 
     // MARK: Changing
@@ -295,6 +330,7 @@ final class MenuHotKeyBindings {
         }
         guard register(combo, for: hotKey) else { return .registrationFailed }
         store(.combo(combo), for: hotKey)
+        if hotKey == .main { automaticReveals = 0 }
         changed()
         return .bound
     }
@@ -327,8 +363,14 @@ final class MenuHotKeyBindings {
     func setIconPreferenceShown(_ shown: Bool) -> Bool {
         if shown {
             defaults.set(1, forKey: PreferenceKeys.showStatusItem)
+            automaticReveals = 0
             // The reveal may not take: the Main Menu guard reads the icon itself.
-            if !wayIn.isIconVisible() { _ = wayIn.revealIcon() }
+            // With no way in, the repair reveals and falls back to Main's default.
+            if hasWayIn {
+                if !wayIn.isIconVisible() { _ = wayIn.revealIcon() }
+            } else {
+                repairWayIn(.iconFirst)
+            }
         } else {
             guard canHideIcon else { return false }
             defaults.set(0, forKey: PreferenceKeys.showStatusItem)
@@ -360,6 +402,7 @@ final class MenuHotKeyBindings {
 
         if register(MenuHotKey.main.defaultCombo, for: .main) {
             store(.unset, for: .main)
+            automaticReveals = 0
         } else {
             pendingFeedback[.main] = .unavailable
         }

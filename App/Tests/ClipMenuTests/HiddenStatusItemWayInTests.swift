@@ -125,7 +125,8 @@ struct HiddenStatusItemWayInTests {
         #expect(h.bindings.isMainRequired)
         #expect(!h.bindings.canHideIcon)
         #expect(!h.bindings.setIconPreferenceShown(false))
-        #expect(h.showStatusItem == 1)
+        #expect(h.showStatusItem == 0)   // a refused reveal doesn't claim Show
+        #expect(h.item?.reveals == 1)
     }
 
     // MARK: Hidden mid-session
@@ -200,6 +201,81 @@ struct HiddenStatusItemWayInTests {
         #expect(h.entry(.main) == ["cleared": 1])
     }
 
+    @Test func hidingTheItemWhenItWontComeBackAndHistoryHoldsMainsDefaultLeavesStateTruthful() {
+        let h = StatusItemWayInHarness()
+        h.defaults.set(1, forKey: PreferenceKeys.showStatusItem)
+        h.store(["ClipMenu": ["cleared": 1], "HistoryMenu": HK.plist(HK.main)])
+        h.bindings.loadAndRepair()
+        h.item?.staysHidden = true
+
+        h.item?.userHides()
+        #expect(h.item?.reveals == 1)
+        #expect(!h.controller.isVisible)
+        #expect(!h.bindings.isLive(.main))
+        #expect(h.entry(.main) == ["cleared": 1])
+        #expect(h.registrar.held[.history] == HK.main)
+        #expect(h.bindings.isMainRequired)
+        #expect(!h.bindings.setIconPreferenceShown(false))
+    }
+
+    // MARK: Hides delivered on a later event turn (review round 2)
+
+    /// Launched with Show, Main cleared and unable to register: every hide is
+    /// answered by revealing the icon again.
+    static func revealingOnEveryHide() -> StatusItemWayInHarness {
+        let h = StatusItemWayInHarness()
+        h.defaults.set(1, forKey: PreferenceKeys.showStatusItem)
+        h.bindings.loadAndRepair()
+        #expect(h.bindings.clear(.main) == .cleared)
+        h.registrar.refused = [HK.main]
+        return h
+    }
+
+    /// The hide comes after each reveal has returned (a later KVO turn), so
+    /// the synchronous re-entrancy guard can't see it.
+    func hideAfterEveryReveal(_ h: StatusItemWayInHarness, times: Int) {
+        for _ in 0..<times where h.item?.isVisible == true { h.item?.userHides() }
+    }
+
+    @Test func deferredHidesStopBeingAnsweredAtTheRetryLimit() {
+        let h = Self.revealingOnEveryHide()
+        let before = h.item?.reveals ?? 0
+
+        hideAfterEveryReveal(h, times: 50)
+        #expect((h.item?.reveals ?? 0) - before == MenuHotKeyBindings.automaticRevealLimit)
+        #expect(!h.controller.isVisible)
+        #expect(!h.bindings.isLive(.main))
+        #expect(h.bindings.isMainRequired)
+        #expect(h.bindings.clear(.main) == .refusedMainNeeded)
+        #expect(!h.bindings.setIconPreferenceShown(false))
+    }
+
+    @Test func choosingShowAfterTheRetryLimitRevealsAgainAndResetsIt() {
+        let h = Self.revealingOnEveryHide()
+        hideAfterEveryReveal(h, times: 50)
+        #expect(!h.controller.isVisible)
+
+        #expect(h.bindings.setIconPreferenceShown(true))
+        #expect(h.controller.isVisible)
+        let before = h.item?.reveals ?? 0
+        hideAfterEveryReveal(h, times: 50)
+        #expect((h.item?.reveals ?? 0) - before == MenuHotKeyBindings.automaticRevealLimit)
+    }
+
+    @Test func mainsDefaultIsStillTriedOnAHideAtTheRetryLimit() {
+        let h = Self.revealingOnEveryHide()
+        hideAfterEveryReveal(h, times: 50)
+        #expect(h.bindings.setIconPreferenceShown(true))
+        hideAfterEveryReveal(h, times: MenuHotKeyBindings.automaticRevealLimit)
+        #expect(h.controller.isVisible)
+
+        h.registrar.refused = []
+        h.item?.userHides()
+        #expect(!h.controller.isVisible)
+        #expect(h.registrar.held[.main] == HK.main)
+        #expect(h.entry(.main) == nil)
+    }
+
     // MARK: General pane
 
     @Test func choosingShowRevealsAHiddenItem() {
@@ -225,6 +301,23 @@ struct HiddenStatusItemWayInTests {
         #expect(h.bindings.isMainRequired)
         #expect(h.bindings.clear(.main) == .refusedMainNeeded)
         #expect(h.bindings.isLive(.main))
+    }
+
+    /// The reveal for Show doesn't take: Main's unclaimed default is tried.
+    @Test func choosingShowWhenTheItemWontShowGivesAClearedMainItsDefault() {
+        let h = StatusItemWayInHarness()
+        h.bar.staysHidden = true
+        h.defaults.set(0, forKey: PreferenceKeys.showStatusItem)
+        h.store(["ClipMenu": ["cleared": 1], "HistoryMenu": HK.plist(HK.main)])
+        h.bindings.loadAndRepair()
+        #expect(!h.bindings.isLive(.main))
+        #expect(h.bindings.rebind(.history, to: HK.altK) == .bound)
+
+        #expect(h.bindings.setIconPreferenceShown(true))
+        #expect(!h.controller.isVisible)
+        #expect(h.showStatusItem == 1)
+        #expect(h.registrar.held[.main] == HK.main)
+        #expect(h.entry(.main) == nil)
     }
 
     @Test func noneIsRefusedWhileMainIsNotLiveWhateverTheItem() {

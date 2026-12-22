@@ -217,6 +217,79 @@ extension ShortcutRecorderViewCoverageTests {
             expectHiddenItemOutcome(harness, main)
         }
 
+        // MARK: The reveal refused at the end of recording (review round 2)
+
+        /// Show stored and the icon visible, so Main may be cleared; then a
+        /// History recorder starts recording and the icon is dragged out and
+        /// won't come back (macOS refuses every reveal).
+        func recordingHistoryWithMainClearedThenIconLost(historyHoldsMainsDefault: Bool = false)
+            -> (RecorderBindingsHarness, ShortcutRecorderControl, NSWindow) {
+            let harness = RecorderBindingsHarness(icon: .visible)
+            harness.defaults.set(1, forKey: PreferenceKeys.showStatusItem)
+            harness.bindings.registerAll()
+            #expect(harness.bindings.clear(.main) == .cleared)
+            if historyHoldsMainsDefault {
+                #expect(harness.bindings.rebind(.history, to: MenuHotKey.main.defaultCombo) == .bound)
+            }
+            let history = ShortcutRecorderPlacement.settings.makeControl(for: .history, bindings: harness.bindings)
+            let window = Kit.window(hosting: [history])
+            history.mouseDown(with: Kit.mouseDown())
+            #expect(history.isRecording)
+            harness.bar.item?.staysHidden = true
+            harness.bar.item?.userHides()
+            #expect(!harness.iconInstalled)
+            return (harness, history, window)
+        }
+
+        /// The reveal doesn't take, so Main's unclaimed default is the way in.
+        @Test(arguments: RecordingExit.allCases)
+        func aRefusedRevealAtTheEndOfRecordingGivesMainItsDefault(_ exit: RecordingExit) {
+            let (harness, history, window) = recordingHistoryWithMainClearedThenIconLost()
+
+            exit.perform(on: history, in: window)
+            #expect(!history.isRecording)
+            #expect(harness.installs == 1)
+            #expect(!harness.iconInstalled)
+            #expect(harness.bindings.isLive(.main))
+            #expect(harness.registrar.held[.main] == MenuHotKey.main.defaultCombo)
+            #expect(harness.entry(.main) == nil)   // stored as the default ⇧⌘V
+            #expect(harness.bindings.currentCombo(for: .main) == MenuHotKey.main.defaultCombo)
+            #expect(harness.bindings.clear(.main) == .refusedMainNeeded)
+        }
+
+        /// History holds ⇧⌘V: Main doesn't take it, and nothing claims a way in.
+        @Test func aRefusedRevealWithHistoryHoldingMainsDefaultTakesNothing() {
+            let (harness, history, window) = recordingHistoryWithMainClearedThenIconLost(historyHoldsMainsDefault: true)
+
+            RecordingExit.escape.perform(on: history, in: window)
+            #expect(!history.isRecording)
+            #expect(harness.installs == 1)
+            #expect(!harness.iconInstalled)
+            #expect(!harness.bindings.isLive(.main))
+            #expect(harness.entry(.main) == ["cleared": 1])
+            #expect(harness.registrar.held[.history] == MenuHotKey.main.defaultCombo)
+            #expect(harness.bindings.isMainRequired)
+            #expect(!harness.bindings.setIconPreferenceShown(false))
+            #expect(harness.showStatusItem == 1)
+        }
+
+        /// ⇧⌘V won't register either: both remedies tried once, state truthful.
+        @Test func aRefusedRevealWithMainsDefaultUnavailableEndsTruthfully() {
+            let (harness, history, window) = recordingHistoryWithMainClearedThenIconLost()
+            harness.registrar.refused = [MenuHotKey.main.defaultCombo]
+
+            RecordingExit.escape.perform(on: history, in: window)
+            #expect(!history.isRecording)
+            #expect(harness.installs == 1)
+            #expect(!harness.iconInstalled)
+            #expect(!harness.bindings.isLive(.main))
+            #expect(harness.entry(.main) == ["cleared": 1])
+            #expect(harness.bindings.isMainRequired)
+            #expect(harness.bindings.clear(.main) == .refusedMainNeeded)
+            #expect(!harness.bindings.setIconPreferenceShown(false))
+            #expect(harness.registrar.held[.history] == MenuHotKey.history.defaultCombo)
+        }
+
         /// With the icon shown, Delete while recording Main clears it and the
         /// icon is left as it is.
         @Test func deleteOnMainWithTheIconShownClearsMain() {
