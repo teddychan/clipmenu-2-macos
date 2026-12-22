@@ -115,6 +115,8 @@ final class ShortcutRecorderControl: NSView {
         self.combo = combo
         super.init(frame: .zero)
         wantsLayer = true
+        accessibilityField.owner = self
+        addSubview(accessibilityField)
         clearButton.owner = self
         addSubview(clearButton)
         refreshLocalizedText()
@@ -180,17 +182,34 @@ final class ShortcutRecorderControl: NSView {
 
     // MARK: Accessibility
 
+    // A client sees the row as a group of two sibling buttons, both real
+    // subviews: the shortcut field (`accessibilityField`) and, while shown,
+    // the ×. VoiceOver and AX snapshot tools don't look inside a button, so
+    // the × can't be a child of a recorder that is itself a button. AppKit's
+    // children attribute for a view lists its subviews and skips an
+    // `accessibilityChildren()` override, so the field is a subview rather
+    // than a virtual element.
+
     /// The row's label, e.g. "Main Menu".
     var accessibilityRowLabel = ""
 
+    /// The shortcut field as a client sees it: a button with the row label,
+    /// whose value is what the field shows and whose press starts recording.
+    let accessibilityField = ShortcutFieldAccessibilityView()
+
     override func isAccessibilityElement() -> Bool { true }
-    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
     override func accessibilityLabel() -> String? { accessibilityRowLabel }
-    override func accessibilityValue() -> Any? { displayText }
-    override func accessibilityPerformPress() -> Bool {
-        beginRecording()
-        return true
+    override func isAccessibilityEnabled() -> Bool { true }
+    override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        let cross = NSAccessibility.screenRect(fromView: clearButton, rect: clearButton.bounds)
+        return !clearButton.isHidden && cross.contains(point) ? clearButton : accessibilityField
     }
+    /// Keyboard focus on the recorder is focus on its field.
+    override var accessibilityFocusedUIElement: Any? { accessibilityField }
+
+    /// The field's press action.
+    fileprivate func pressedByAccessibility() { beginRecording() }
 
     private func refreshLocalizedText() {
         clearButton.toolTip = L("Clear Shortcut")
@@ -199,6 +218,7 @@ final class ShortcutRecorderControl: NSView {
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
+        accessibilityField.frame = NSRect(origin: .zero, size: newSize)
         let side: CGFloat = 16
         clearButton.frame = NSRect(x: newSize.width - side - 4, y: (newSize.height - side) / 2,
                                    width: side, height: side)
@@ -532,6 +552,36 @@ final class ShortcutClearButton: NSView {
     override func isAccessibilityEnabled() -> Bool { !isRefused }
     override func accessibilityPerformPress() -> Bool {
         activate()
+        return true
+    }
+}
+
+// MARK: - Shortcut field (accessibility)
+
+/// The recorder's shortcut field as an accessibility button, a sibling of the
+/// × inside the recorder's group. It covers the recorder, draws nothing and
+/// takes no mouse events (the recorder handles them); it reads everything
+/// live from the recorder.
+@MainActor
+final class ShortcutFieldAccessibilityView: NSView {
+    weak var owner: ShortcutRecorderControl?
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func accessibilityLabel() -> String? { owner?.accessibilityRowLabel }
+    /// What the field shows: the combo, "Record Shortcut", "Type shortcut…"
+    /// while recording, or a moment's feedback.
+    override func accessibilityValue() -> Any? { owner?.shownText }
+    override func isAccessibilityEnabled() -> Bool { true }
+    override func isAccessibilityFocused() -> Bool {
+        guard let owner else { return false }
+        return owner.window?.firstResponder === owner
+    }
+    override func accessibilityPerformPress() -> Bool {
+        guard let owner else { return false }
+        owner.pressedByAccessibility()
         return true
     }
 }

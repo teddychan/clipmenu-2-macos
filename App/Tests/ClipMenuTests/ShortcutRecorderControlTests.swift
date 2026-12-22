@@ -58,6 +58,29 @@ enum ShortcutRecorderTestKit {
         return try manager.withLanguage(language, body)
     }
 
+    /// Every element an accessibility client finds walking down from `root`
+    /// (a window or view): each element's children (`AXNode.children`), with
+    /// ignored ones replaced by their own unignored children. Like VoiceOver
+    /// and the AX snapshot tools, it does not look inside a button: a button
+    /// is a leaf.
+    static func accessibilityElements(under root: Any) -> [AXNode] {
+        var found: [AXNode] = []
+        func walk(_ element: Any) {
+            for child in NSAccessibility.unignoredChildren(from: AXNode.children(of: element)) {
+                let node = AXNode(child)
+                found.append(node)
+                if node.role != .button { walk(child) }
+            }
+        }
+        walk(root)
+        return found
+    }
+
+    /// The buttons a client finds under `root`.
+    static func accessibilityButtons(under root: Any) -> [AXNode] {
+        accessibilityElements(under: root).filter { $0.role == .button }
+    }
+
     /// An offscreen window holding `views` side by side in a plain container.
     /// It is never ordered front, so nothing appears on screen.
     static func window(hosting views: [NSView]) -> NSWindow {
@@ -71,6 +94,44 @@ enum ShortcutRecorderTestKit {
         }
         window.contentView = container
         return window
+    }
+}
+
+/// One accessibility element as a client reads it, whatever its class: the
+/// NSAccessibility methods first, and the legacy attribute when a method
+/// answers nothing (SwiftUI's hosting view lists its children only there).
+@MainActor
+struct AXNode {
+    let element: AnyObject
+    init(_ element: Any) { self.element = element as AnyObject }
+
+    /// The element's children as the AX server finds them.
+    static func children(of element: Any) -> [Any] {
+        let object = element as AnyObject
+        if let children = object.accessibilityChildren?() ?? nil, !children.isEmpty { return children }
+        return ((object as? NSObject)?.accessibilityAttributeValue(.children) as? [Any]) ?? []
+    }
+
+    var role: NSAccessibility.Role? { element.accessibilityRole?() ?? nil }
+    var label: String? { element.accessibilityLabel?() ?? nil }
+    var value: String? {
+        let read: (() -> Any?)? = element.accessibilityValue
+        return read?() as? String
+    }
+    var isEnabled: Bool { element.isAccessibilityEnabled?() ?? false }
+    var parent: Any? { element.accessibilityParent?() ?? nil }
+    var frame: NSRect { element.accessibilityFrame?() ?? .zero }
+    func press() -> Bool { element.accessibilityPerformPress?() ?? false }
+
+    /// True when following the parent from here reaches `window`.
+    func leadsBack(to window: NSWindow) -> Bool {
+        var current: Any? = parent
+        for _ in 0..<64 {
+            guard let object = current as AnyObject? else { return false }
+            if object === window { return true }
+            current = object.accessibilityParent?() ?? nil
+        }
+        return false
     }
 }
 
@@ -274,23 +335,53 @@ extension ShortcutRecorderViewCoverageTests {
         @Test func accessibilityPressStartsRecording() {
             let (control, probe) = makeControl()
             let window = Kit.window(hosting: [control])
-            #expect(control.accessibilityPerformPress())
+            #expect(control.accessibilityField.accessibilityPerformPress())
             #expect(control.isRecording)
             #expect(probe.begins == 1)
             #expect(window.firstResponder === control)
         }
 
-        @Test func recorderIsAnAccessibilityButtonWithRowLabelAndValue() {
+        @Test func shortcutFieldIsAnAccessibilityButtonWithRowLabelAndWhatItShows() {
             Kit.inLanguage(.en) {
                 let (control, _) = makeControl()
+                _ = Kit.window(hosting: [control])
                 control.accessibilityRowLabel = "Main Menu"
-                #expect(control.isAccessibilityElement())
-                #expect(control.accessibilityRole() == .button)
-                #expect(control.accessibilityLabel() == "Main Menu")
-                #expect(control.accessibilityValue() as? String == KeyComboFormatter.displayString(for: shiftCmdV))
+                let field = control.accessibilityField
+                #expect(control.accessibilityRole() == .group)
+                #expect(field.isAccessibilityElement())
+                #expect(field.accessibilityRole() == .button)
+                #expect(field.accessibilityLabel() == "Main Menu")
+                #expect(field.accessibilityValue() as? String == KeyComboFormatter.displayString(for: shiftCmdV))
+                // While recording it reads what the field shows.
+                _ = field.accessibilityPerformPress()
+                #expect(field.accessibilityValue() as? String == "Type shortcut…")
+                control.keyDown(with: Kit.key(kVK_Escape))
                 control.combo = nil
-                #expect(control.accessibilityValue() as? String == "Record Shortcut")
+                #expect(field.accessibilityValue() as? String == "Record Shortcut")
             }
+        }
+
+        @Test func keyboardFocusOnTheRecorderIsFocusOnItsShortcutField() {
+            let (control, _) = makeControl()
+            let window = Kit.window(hosting: [control])
+            #expect(!control.accessibilityField.isAccessibilityFocused())
+            window.makeFirstResponder(control)
+            #expect(control.accessibilityField.isAccessibilityFocused())
+            #expect(control.accessibilityFocusedUIElement as AnyObject? === control.accessibilityField)
+        }
+
+        /// The field covers the recorder but leaves clicks to it, so a click
+        /// still starts recording and a click on the × still reaches the ×.
+        @Test func clicksPassThroughTheShortcutFieldToTheRecorderAndTheCross() {
+            let (control, _) = makeControl()
+            let window = Kit.window(hosting: [control])
+            let contentView = window.contentView!
+            func hit(_ view: NSView) -> NSView? {
+                contentView.hitTest(contentView.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), from: view))
+            }
+            #expect(control.accessibilityField.frame == control.bounds)
+            #expect(hit(control.accessibilityField) === control)
+            #expect(hit(control.clearButton) === control.clearButton)
         }
 
         @Test func clearButtonIsAnAccessibilityButtonCalledClearShortcut() {
@@ -307,7 +398,7 @@ extension ShortcutRecorderViewCoverageTests {
         @Test func stringsReadInTraditionalChinese() {
             Kit.inLanguage(.zhHant) {
                 let (control, _) = makeControl(nil)
-                #expect(control.accessibilityValue() as? String == "錄製快速鍵")
+                #expect(control.accessibilityField.accessibilityValue() as? String == "錄製快速鍵")
                 control.combo = shiftCmdV
                 #expect(control.clearButton.accessibilityLabel() == "清除快速鍵")
                 #expect(control.clearButton.toolTip == "清除快速鍵")

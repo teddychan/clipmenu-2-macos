@@ -176,6 +176,57 @@ extension ShortcutRecorderViewCoverageTests {
             }
         }
 
+        // MARK: What an accessibility client finds in the hosted pane
+
+        /// Walk the hosted pane's accessibility tree from its window: one
+        /// enabled shortcut button per row (label, value) and one separate
+        /// "Clear Shortcut" button inside each row, Main's disabled under the
+        /// guard (no icon).
+        private func expectShortcutAndClearButtons(_ pane: HostedSettle, labels: [MenuHotKey: String],
+                                                   sourceLocation: SourceLocation = #_sourceLocation) {
+            let buttons = Kit.accessibilityButtons(under: pane.window)
+            for hotKey in MenuHotKey.allCases {
+                let shortcut = buttons.filter { $0.label == labels[hotKey] }
+                #expect(shortcut.count == 1, "\(hotKey)", sourceLocation: sourceLocation)
+                #expect(shortcut.first?.value == KeyComboFormatter.displayString(for: hotKey.defaultCombo),
+                        sourceLocation: sourceLocation)
+                #expect(shortcut.first?.isEnabled == true, sourceLocation: sourceLocation)
+
+                guard let row = pane.recorder(labelled: labels[hotKey]!), let window = row.window else {
+                    Issue.record("no recorder for \(hotKey)", sourceLocation: sourceLocation)
+                    continue
+                }
+                let rowOnScreen = window.convertToScreen(row.convert(row.bounds, to: nil))
+                let clear = buttons.filter { $0.label == "Clear Shortcut" && rowOnScreen.contains($0.frame) }
+                #expect(clear.count == 1, "\(hotKey)", sourceLocation: sourceLocation)
+                #expect(clear.first?.isEnabled == (hotKey != .main), "\(hotKey)", sourceLocation: sourceLocation)
+                #expect(clear.first?.leadsBack(to: pane.window) == true, sourceLocation: sourceLocation)
+            }
+            #expect(buttons.filter { $0.label == "Clear Shortcut" }.count == 3, sourceLocation: sourceLocation)
+        }
+
+        @Test func shortcutsPaneExposesEachClearButtonToAccessibility() {
+            Kit.inLanguage(.en) {
+                let harness = RecorderBindingsHarness(iconInstalled: false)
+                let pane = shortcutsPane(harness)
+                defer { pane.close() }
+                pane.expectSettles()
+                expectShortcutAndClearButtons(pane, labels: [.main: "Main Menu", .history: "History Menu",
+                                                             .snippets: "Snippets Menu"])
+            }
+        }
+
+        @Test func onboardingStep4ExposesEachClearButtonToAccessibility() {
+            Kit.inLanguage(.en) {
+                let harness = RecorderBindingsHarness(iconInstalled: false)
+                let pane = onboardingStep4(harness)
+                defer { pane.close() }
+                pane.expectSettles()
+                expectShortcutAndClearButtons(pane, labels: [.main: "Main menu", .history: "History menu",
+                                                             .snippets: "Snippets menu"])
+            }
+        }
+
         // MARK: The refresh SwiftUI calls only reads
 
         @Test func refreshNeitherTakesFeedbackNorMutatesObservedState() {
