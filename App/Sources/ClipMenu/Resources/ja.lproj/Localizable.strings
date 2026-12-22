@@ -319,3 +319,11 @@
 "Custom action choices" = "カスタムアクションの選択";
 
 "A backup operation is already running. Please wait for it to finish." = "バックアップ操作を実行中です。完了するまでお待ちください。";
+
+/* Clearing a shortcut (#173) */
+"Record Shortcut" = "ショートカットを記録";
+"Clear Shortcut" = "ショートカットを消去";
+"Click a shortcut to change it. Press Delete while recording to clear it." = "ショートカットをクリックすると変更できます。記録中に Delete キーを押すと消去できます。";
+"Needed while the menu bar icon is set to None." = "メニューバーアイコンが「なし」の間は必要です。";
+"The Main Menu shortcut is needed while the menu bar icon is set to None." = "メニューバーアイコンが「なし」の間は、メインメニューのショートカットが必要です。";
+"Restore Defaults" = "デフォルトに戻す";

@@ -318,3 +318,11 @@
 "Custom action choices" = "Выбор пользовательских действий";
 
 "A backup operation is already running. Please wait for it to finish." = "Операция резервного копирования уже выполняется. Дождитесь её завершения.";
+
+/* Clearing a shortcut (#173) */
+"Record Shortcut" = "Записать сочетание";
+"Clear Shortcut" = "Удалить сочетание";
+"Click a shortcut to change it. Press Delete while recording to clear it." = "Нажмите на сочетание, чтобы изменить его. Чтобы удалить, нажмите Delete во время записи.";
+"Needed while the menu bar icon is set to None." = "Требуется, пока значок в строке меню скрыт («Нет»).";
+"The Main Menu shortcut is needed while the menu bar icon is set to None." = "Сочетание для главного меню требуется, пока значок в строке меню скрыт («Нет»).";
+"Restore Defaults" = "Восстановить по умолчанию";

@@ -319,3 +319,11 @@
 "Custom action choices" = "Opciones de acciones personalizadas";
 
 "A backup operation is already running. Please wait for it to finish." = "Ya hay una operación de copia de seguridad en curso. Espera a que termine.";
+
+/* Clearing a shortcut (#173) */
+"Record Shortcut" = "Grabar atajo";
+"Clear Shortcut" = "Borrar atajo";
+"Click a shortcut to change it. Press Delete while recording to clear it." = "Haz clic en un atajo para cambiarlo. Pulsa Suprimir mientras lo grabas para borrarlo.";
+"Needed while the menu bar icon is set to None." = "Necesario mientras el icono de la barra de menús esté en Ninguno.";
+"The Main Menu shortcut is needed while the menu bar icon is set to None." = "El atajo del menú principal es necesario mientras el icono de la barra de menús esté en Ninguno.";
+"Restore Defaults" = "Restaurar valores predeterminados";

@@ -319,3 +319,11 @@
 "Custom action choices" = "Choix des actions personnalisées";
 
 "A backup operation is already running. Please wait for it to finish." = "Une opération de sauvegarde est déjà en cours. Attendez la fin de cette opération.";
+
+/* Clearing a shortcut (#173) */
+"Record Shortcut" = "Enregistrer un raccourci";
+"Clear Shortcut" = "Effacer le raccourci";
+"Click a shortcut to change it. Press Delete while recording to clear it." = "Cliquez sur un raccourci pour le modifier. Appuyez sur Supprimer pendant l'enregistrement pour l'effacer.";
+"Needed while the menu bar icon is set to None." = "Requis tant que l'icône de la barre des menus est réglée sur Aucun.";
+"The Main Menu shortcut is needed while the menu bar icon is set to None." = "Le raccourci du menu principal est requis tant que l'icône de la barre des menus est réglée sur Aucun.";
+"Restore Defaults" = "Restaurer les réglages par défaut";

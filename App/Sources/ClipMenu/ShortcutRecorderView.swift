@@ -73,7 +73,8 @@ enum KeyComboFormatter {
 
 @MainActor
 final class ShortcutRecorderControl: NSView {
-    var combo: HotKeyCenter.Combo { didSet { needsDisplay = true } }
+    /// The current shortcut, or nil when cleared.
+    var combo: HotKeyCenter.Combo? { didSet { needsDisplay = true } }
     /// Applies the rebind and reports the outcome. On a rejection the control keeps
     /// the previous combo, beeps, and briefly shows why (see `keyDown`).
     var onCapture: ((HotKeyCenter.Combo) -> MainMenuController.RebindOutcome)?
@@ -95,7 +96,7 @@ final class ShortcutRecorderControl: NSView {
         }
     }
 
-    init(combo: HotKeyCenter.Combo) {
+    init(combo: HotKeyCenter.Combo?) {
         self.combo = combo
         super.init(frame: .zero)
         wantsLayer = true
@@ -164,6 +165,11 @@ final class ShortcutRecorderControl: NSView {
         }
     }
 
+    /// The combo, or the "Record Shortcut" placeholder when cleared.
+    var displayText: String {
+        combo.map(KeyComboFormatter.displayString(for:)) ?? L("Record Shortcut")
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 5, yRadius: 5)
         (isRecording ? NSColor.controlAccentColor.withAlphaComponent(0.15) : NSColor.controlBackgroundColor).setFill()
@@ -173,10 +179,12 @@ final class ShortcutRecorderControl: NSView {
 
         let text = isRecording
             ? L("Type shortcut…")
-            : (feedback ?? KeyComboFormatter.displayString(for: combo))
+            : (feedback ?? displayText)
+        let color: NSColor = feedback != nil ? .systemRed
+            : (combo == nil && !isRecording ? .secondaryLabelColor : .labelColor)
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
-            .foregroundColor: feedback == nil ? NSColor.labelColor : NSColor.systemRed,
+            .foregroundColor: color,
         ]
         let size = (text as NSString).size(withAttributes: attrs)
         let point = NSPoint(x: (bounds.width - size.width) / 2,

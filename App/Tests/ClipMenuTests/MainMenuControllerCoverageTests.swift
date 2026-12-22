@@ -161,7 +161,7 @@ struct MainMenuControllerCoverageTests {
         let c = MainMenuController(context: container.mainContext)
         // Rebinding History to Main's (default) combo must be rejected before any
         // Carbon registration happens.
-        let outcome = c.rebind(.history, to: c.currentCombo(for: .main))
+        let outcome = c.rebind(.history, to: MainMenuController.MenuHotKey.main.defaultCombo)
         #expect(outcome == .conflict(.main))
     }
 

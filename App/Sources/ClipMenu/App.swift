@@ -160,6 +160,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Status-bar item shows the Main menu (MenuController.m:1314). Honor
         // showStatusItem: 0 = none — still reachable via the Main-menu
         // hot-key. Applied at launch (live toggle deferred).
+        // The hot-key bindings read the real icon for the Main Menu guard.
+        let statusItems = statusItemController
+        let menus = mainMenuController
+        mainMenuController.hotKeyBindings.wayIn = WayInGateway(
+            isIconInstalled: { statusItems.isInstalled },
+            installIcon: {
+                statusItems.install(menu: menus.buildMainMenu())
+                menus.hotKeyBindings.changed()
+            })
         if UserDefaults.standard.object(forKey: PreferenceKeys.showStatusItem) as? Int ?? 1 != 0 {
             statusItemController.install(menu: mainMenuController.buildMainMenu())
         }

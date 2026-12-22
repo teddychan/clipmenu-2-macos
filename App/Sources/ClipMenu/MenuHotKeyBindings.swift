@@ -1,0 +1,279 @@
+import Foundation
+import Observation
+import Carbon.HIToolbox
+import DragonKit
+
+// The three menu hot-key bindings (#174): what is stored in `hotKeys`, what is
+// live in Carbon, clearing, rebinding and the Main Menu guard. Carbon and the
+// menu-bar icon come in through injected seams, so tests run without either.
+//
+// Storage keeps the legacy `hotKeys` shape {identifier: {keyCode, modifiers}}
+// (PTKeyCombo plistRepresentation). A cleared row is the sentinel
+// {"cleared": 1}. A missing or unreadable entry means the row's default.
+
+/// Registers one menu hot-key with the system. `register` succeeding replaces
+/// that row's previous registration (released only after the new one is in);
+/// failing leaves the previous registration live.
+@MainActor
+protocol MenuHotKeyRegistrar: AnyObject {
+    func register(_ combo: HotKeyCenter.Combo, for hotKey: MainMenuController.MenuHotKey) -> Bool
+    func unregister(_ hotKey: MainMenuController.MenuHotKey)
+}
+
+/// Production registrar: Carbon via HotKeyCenter, firing `action` on press.
+@MainActor
+final class CarbonMenuHotKeyRegistrar: MenuHotKeyRegistrar {
+    private let center: HotKeyCenter
+    private let action: (MainMenuController.MenuHotKey) -> Void
+    private var ids: [MainMenuController.MenuHotKey: UInt32] = [:]
+
+    init(center: HotKeyCenter = .shared, action: @escaping (MainMenuController.MenuHotKey) -> Void) {
+        self.center = center
+        self.action = action
+    }
+
+    func register(_ combo: HotKeyCenter.Combo, for hotKey: MainMenuController.MenuHotKey) -> Bool {
+        let action = self.action
+        guard let id = center.register(combo, action: { action(hotKey) }) else { return false }
+        if let old = ids[hotKey] { center.unregister(old) }
+        ids[hotKey] = id
+        return true
+    }
+
+    func unregister(_ hotKey: MainMenuController.MenuHotKey) {
+        if let old = ids.removeValue(forKey: hotKey) { center.unregister(old) }
+    }
+}
+
+/// The way into ClipMenu besides the Main Menu hot-key: the menu-bar icon.
+/// `isIconInstalled` reports the real status item, never the preference.
+struct WayInGateway {
+    var isIconInstalled: @MainActor () -> Bool
+    var installIcon: @MainActor () -> Void
+
+    /// Before launch wiring: no icon, nothing to install. Keeps Main required.
+    static let unavailable = WayInGateway(isIconInstalled: { false }, installIcon: {})
+}
+
+/// Whether the Main Menu hot-key must stay live: the icon is not in the menu
+/// bar, or the user chose None (it would be gone at the next launch).
+enum MainMenuGuard {
+    static func isMainRequired(iconInstalled: Bool, iconPreferenceShown: Bool) -> Bool {
+        !iconInstalled || !iconPreferenceShown
+    }
+}
+
+@MainActor @Observable
+final class MenuHotKeyBindings {
+    typealias MenuHotKey = MainMenuController.MenuHotKey
+    typealias Combo = HotKeyCenter.Combo
+
+    /// Posted (object: the bindings) after any stored or live binding changes or
+    /// feedback is posted, for AppKit views such as the recorder.
+    static let didChangeNotification = Notification.Name("MenuHotKeyBindingsDidChange")
+
+    /// A validated `hotKeys` entry. `unset` covers both missing and unreadable.
+    enum StoredEntry: Equatable {
+        case unset
+        case combo(Combo)
+        case cleared
+    }
+
+    enum ClearOutcome: Equatable {
+        case cleared
+        case refusedMainNeeded
+    }
+
+    /// Transient text for a row's recorder, posted by a bulk change such as
+    /// Restore Defaults and shown once by that row.
+    enum Feedback: Equatable {
+        case alreadyUsedBy(MenuHotKey)
+        case unavailable
+
+        @MainActor var localizedText: String {
+            switch self {
+            case .alreadyUsedBy(let other): return String(format: L("Already used by %@"), other.localizedName)
+            case .unavailable: return L("Shortcut unavailable")
+            }
+        }
+    }
+
+    @ObservationIgnored private let registrar: MenuHotKeyRegistrar
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored var wayIn: WayInGateway
+
+    /// Bumped on every change, so SwiftUI views reading bindings re-render.
+    private(set) var revision = 0
+    /// What is registered right now, per row. Absent = not live.
+    private var liveCombos: [MenuHotKey: Combo] = [:]
+    private var pendingFeedback: [MenuHotKey: Feedback] = [:]
+
+    init(registrar: MenuHotKeyRegistrar, defaults: UserDefaults = .standard, wayIn: WayInGateway = .unavailable) {
+        self.registrar = registrar
+        self.defaults = defaults
+        self.wayIn = wayIn
+    }
+
+    // MARK: Validation (pure)
+
+    nonisolated static let allowedModifiers = cmdKey | shiftKey | optionKey | controlKey
+
+    /// Validate one raw `hotKeys` entry. Integers are range-checked before any
+    /// conversion to UInt32, so a bad file, hand edit or restored sidecar can
+    /// never trap.
+    nonisolated static func validatedEntry(_ raw: Any?) -> StoredEntry {
+        guard let entry = raw as? [String: Int] else { return .unset }
+        if let cleared = entry["cleared"] {
+            return cleared == 1 && entry.count == 1 ? .cleared : .unset
+        }
+        guard let code = entry["keyCode"], let mods = entry["modifiers"],
+              (0...127).contains(code),
+              mods != 0, mods & ~allowedModifiers == 0 else { return .unset }
+        return .combo(Combo(keyCode: UInt32(code), modifiers: UInt32(mods)))
+    }
+
+    /// The binding a whole `hotKeys` dictionary gives `hotKey`: its combo, nil
+    /// when cleared, or the default when missing or unreadable.
+    nonisolated static func binding(for hotKey: MenuHotKey, in hotKeys: [String: Any]?) -> Combo? {
+        switch validatedEntry(hotKeys?[hotKey.rawValue]) {
+        case .unset: return hotKey.defaultCombo
+        case .combo(let combo): return combo
+        case .cleared: return nil
+        }
+    }
+
+    /// The other row already bound to `combo`, or nil. A cleared row (nil) never
+    /// conflicts with anything.
+    static func conflictingHotKey(for combo: Combo?,
+                                  excluding hotKey: MenuHotKey,
+                                  current: (MenuHotKey) -> Combo?) -> MenuHotKey? {
+        guard let combo else { return nil }
+        return MenuHotKey.allCases.first { $0 != hotKey && current($0) == combo }
+    }
+
+    // MARK: Reading
+
+    /// The stored binding: a combo, or nil when cleared.
+    func currentCombo(for hotKey: MenuHotKey) -> Combo? {
+        _ = revision
+        return Self.binding(for: hotKey, in: defaults.dictionary(forKey: PreferenceKeys.hotKeys))
+    }
+
+    func isCleared(_ hotKey: MenuHotKey) -> Bool { currentCombo(for: hotKey) == nil }
+
+    /// True when the row's last registration succeeded and it is still held.
+    func isLive(_ hotKey: MenuHotKey) -> Bool { liveCombos[hotKey] != nil }
+
+    /// The combo registered for the row right now, if any.
+    func liveCombo(for hotKey: MenuHotKey) -> Combo? { liveCombos[hotKey] }
+
+    /// showStatusItem: 0 = None, default 1 (Show).
+    var iconPreferenceShown: Bool {
+        _ = revision
+        return (defaults.object(forKey: PreferenceKeys.showStatusItem) as? Int ?? 1) != 0
+    }
+
+    var isMainRequired: Bool {
+        MainMenuGuard.isMainRequired(iconInstalled: wayIn.isIconInstalled(), iconPreferenceShown: iconPreferenceShown)
+    }
+
+    // MARK: Registration
+
+    /// Register every row from storage. A cleared row releases any live hot-key.
+    /// Rows whose combo changes are released first, so swapped combos can't
+    /// collide with their own old registrations.
+    func registerAll() {
+        let wanted = Dictionary(uniqueKeysWithValues: MenuHotKey.allCases.map { ($0, currentCombo(for: $0)) })
+        for hotKey in MenuHotKey.allCases {
+            let target = wanted[hotKey] ?? nil
+            if let live = liveCombos[hotKey], live != target { release(hotKey) }
+        }
+        for hotKey in MenuHotKey.allCases {
+            if let combo = wanted[hotKey] ?? nil { _ = register(combo, for: hotKey) }
+        }
+        changed()
+    }
+
+    /// Pause every row while a recorder captures (a live Carbon hot-key swallows
+    /// its own keystroke); resuming re-registers from storage.
+    func setSuspended(_ suspended: Bool) {
+        if suspended {
+            for hotKey in MenuHotKey.allCases { release(hotKey) }
+            changed()
+        } else {
+            registerAll()
+        }
+    }
+
+    // MARK: Changing
+
+    /// Bind `hotKey` to `combo` live and store it. The new combo is registered
+    /// before the old one is released, so Main is never left without one. On
+    /// failure nothing changes: the row keeps its previous state, cleared or not.
+    @discardableResult
+    func rebind(_ hotKey: MenuHotKey, to combo: Combo) -> MainMenuController.RebindOutcome {
+        if let other = Self.conflictingHotKey(for: combo, excluding: hotKey, current: { currentCombo(for: $0) }) {
+            return .conflict(other)
+        }
+        guard register(combo, for: hotKey) else { return .registrationFailed }
+        store(.combo(combo), for: hotKey)
+        changed()
+        return .bound
+    }
+
+    /// Clear `hotKey`: store the sentinel and release it. Refused for Main while
+    /// Main is the only sure way in.
+    @discardableResult
+    func clear(_ hotKey: MenuHotKey) -> ClearOutcome {
+        if hotKey == .main && isMainRequired { return .refusedMainNeeded }
+        store(.cleared, for: hotKey)
+        release(hotKey)
+        changed()
+        return .cleared
+    }
+
+    // MARK: Feedback
+
+    func postFeedback(_ feedback: Feedback, for hotKey: MenuHotKey) {
+        pendingFeedback[hotKey] = feedback
+        changed()
+    }
+
+    /// The row's pending feedback, removed once taken.
+    func takeFeedback(for hotKey: MenuHotKey) -> Feedback? {
+        pendingFeedback.removeValue(forKey: hotKey)
+    }
+
+    // MARK: Internals (shared with Restore Defaults and launch repair)
+
+    /// Register `combo` for the row, keeping the live map in step. Already live
+    /// on that combo counts as success without a second registration.
+    func register(_ combo: Combo, for hotKey: MenuHotKey) -> Bool {
+        if liveCombos[hotKey] == combo { return true }
+        guard registrar.register(combo, for: hotKey) else { return false }
+        liveCombos[hotKey] = combo
+        return true
+    }
+
+    func release(_ hotKey: MenuHotKey) {
+        registrar.unregister(hotKey)
+        liveCombos[hotKey] = nil
+    }
+
+    /// Persist a row in the legacy schema. `.unset` removes the entry (default).
+    func store(_ entry: StoredEntry, for hotKey: MenuHotKey) {
+        var all = defaults.dictionary(forKey: PreferenceKeys.hotKeys) ?? [:]
+        switch entry {
+        case .unset: all[hotKey.rawValue] = nil
+        case .cleared: all[hotKey.rawValue] = ["cleared": 1]
+        case .combo(let combo): all[hotKey.rawValue] = ["keyCode": Int(combo.keyCode), "modifiers": Int(combo.modifiers)]
+        }
+        defaults.set(all, forKey: PreferenceKeys.hotKeys)
+    }
+
+    /// Bump the revision and tell AppKit observers.
+    func changed() {
+        revision &+= 1
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
+    }
+}

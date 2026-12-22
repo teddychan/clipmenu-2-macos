@@ -308,3 +308,11 @@
 "Custom action choices" = "Custom action choices";
 
 "A backup operation is already running. Please wait for it to finish." = "A backup operation is already running. Please wait for it to finish.";
+
+/* Clearing a shortcut (#173) */
+"Record Shortcut" = "Record Shortcut";
+"Clear Shortcut" = "Clear Shortcut";
+"Click a shortcut to change it. Press Delete while recording to clear it." = "Click a shortcut to change it. Press Delete while recording to clear it.";
+"Needed while the menu bar icon is set to None." = "Needed while the menu bar icon is set to None.";
+"The Main Menu shortcut is needed while the menu bar icon is set to None." = "The Main Menu shortcut is needed while the menu bar icon is set to None.";
+"Restore Defaults" = "Restore Defaults";

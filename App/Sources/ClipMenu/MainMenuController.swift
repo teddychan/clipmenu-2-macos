@@ -84,9 +84,6 @@ final class MainMenuController: NSObject, NSMenuDelegate {
         case registrationFailed          // Carbon refused it (e.g. system-owned combo)
     }
 
-    /// Live Carbon hot-key id per identifier, so we can unregister on rebind.
-    private var registeredHotKeyIDs: [MenuHotKey: UInt32] = [:]
-
     /// Cached per-type / folder / snippet menu icons (row 52).
     private let iconCache = MenuIconCache()
 
@@ -153,29 +150,18 @@ final class MainMenuController: NSObject, NSMenuDelegate {
     /// showIconInTheMenu (default YES, AppController.m:162).
     private var showsMenuIcons: Bool { menuPrefs.showIcons }
 
-    /// Register all three menu hot-keys from stored combos, falling back to the
-    /// legacy defaults — mirrors AppController.m:601-633 (`_registerHotKeys`).
-    /// RegisterEventHotKey needs no Accessibility/TCC (only synthetic event
-    /// posting does), so this works for a background agent without prompting.
-    func registerAllMenuHotKeys() {
-        for hotKey in MenuHotKey.allCases { register(hotKey) }
-    }
+    /// The menu hot-key bindings (storage, live registration, clear and the Main
+    /// guard). Production registers through Carbon and pops up this controller's
+    /// menus; App.swift wires the menu-bar icon gateway at launch.
+    lazy var hotKeyBindings = MenuHotKeyBindings(
+        registrar: CarbonMenuHotKeyRegistrar { [weak self] hotKey in self?.popUp(hotKey) })
 
-    /// (Re)register one hot-key: unregister the previous binding, then register
-    /// the current combo. Used at launch and for live rebinding. Returns false
-    /// when Carbon refused the registration (the previous binding is gone then;
-    /// callers that care should restore and re-register).
-    @discardableResult
-    private func register(_ hotKey: MenuHotKey) -> Bool {
-        if let oldID = registeredHotKeyIDs[hotKey] {
-            HotKeyCenter.shared.unregister(oldID)
-            registeredHotKeyIDs[hotKey] = nil
-        }
-        guard let id = HotKeyCenter.shared.register(currentCombo(for: hotKey), action: { [weak self] in
-            self?.popUp(hotKey)
-        }) else { return false }
-        registeredHotKeyIDs[hotKey] = id
-        return true
+    /// Register all three menu hot-keys from storage, falling back to the legacy
+    /// defaults — mirrors AppController.m:601-633 (`_registerHotKeys`). Cleared
+    /// rows register nothing. RegisterEventHotKey needs no Accessibility/TCC
+    /// (only synthetic event posting does), so this works without prompting.
+    func registerAllMenuHotKeys() {
+        hotKeyBindings.registerAll()
     }
 
     /// Pause/resume the three menu hot-keys while a shortcut recorder is
@@ -184,12 +170,7 @@ final class MainMenuController: NSObject, NSMenuDelegate {
     /// recorder can never capture a combo that is currently bound — pressing
     /// it pops the menu over the Settings window instead.
     func setMenuHotKeysSuspended(_ suspended: Bool) {
-        if suspended {
-            for id in registeredHotKeyIDs.values { HotKeyCenter.shared.unregister(id) }
-            registeredHotKeyIDs.removeAll()
-        } else {
-            registerAllMenuHotKeys()
-        }
+        hotKeyBindings.setSuspended(suspended)
     }
 
     private func popUp(_ hotKey: MenuHotKey) {
@@ -200,56 +181,25 @@ final class MainMenuController: NSObject, NSMenuDelegate {
         }
     }
 
-    // MARK: Hot-key binding storage (Shortcuts recorder)
+    // MARK: Hot-key bindings (Shortcuts recorder) — forwards to hotKeyBindings
 
-    /// Rebind from the recorder: persist the new combo and re-register live —
-    /// PrefsWindowController.m:582-613 (change handler) + the KVO-driven
-    /// re-register at AppController.m:601-633. Returns `.conflict` (binding
-    /// unchanged) when the combo is already assigned to another menu — Carbon
-    /// registers non-exclusively, so one keystroke would pop both menus — or
-    /// `.registrationFailed` when Carbon refuses the registration (the previous
-    /// binding is restored). `.bound` on success.
+    /// Rebind from the recorder (PrefsWindowController.m:582-613): `.conflict`
+    /// when another menu has the combo, `.registrationFailed` when Carbon refuses
+    /// it (the row keeps its previous state), `.bound` on success.
     @discardableResult
     func rebind(_ hotKey: MenuHotKey, to combo: HotKeyCenter.Combo) -> RebindOutcome {
-        if let other = Self.conflictingHotKey(for: combo, excluding: hotKey, current: { currentCombo(for: $0) }) {
-            return .conflict(other)
-        }
-        let previous = currentCombo(for: hotKey)
-        storeCombo(combo, for: hotKey)
-        if register(hotKey) { return .bound }
-        // Registration failed (e.g. a system-owned combo): restore the
-        // previous working binding instead of silently losing it.
-        storeCombo(previous, for: hotKey)
-        register(hotKey)
-        return .registrationFailed
+        hotKeyBindings.rebind(hotKey, to: combo)
     }
 
-    /// The other menu hot-key already bound to `combo`, or nil. Pure + injected
-    /// lookup so the conflict rule is unit-testable.
-    static func conflictingHotKey(for combo: HotKeyCenter.Combo,
-                                  excluding hotKey: MenuHotKey,
-                                  current: (MenuHotKey) -> HotKeyCenter.Combo) -> MenuHotKey? {
-        MenuHotKey.allCases.first { $0 != hotKey && current($0) == combo }
+    /// Clear a row's shortcut; refused for Main while it is the way in.
+    @discardableResult
+    func clear(_ hotKey: MenuHotKey) -> MenuHotKeyBindings.ClearOutcome {
+        hotKeyBindings.clear(hotKey)
     }
 
-    /// Current combo = stored (`hotKeys` defaults) or the legacy default.
-    func currentCombo(for hotKey: MenuHotKey) -> HotKeyCenter.Combo {
-        storedCombo(for: hotKey) ?? hotKey.defaultCombo
-    }
-
-    private func storedCombo(for hotKey: MenuHotKey) -> HotKeyCenter.Combo? {
-        guard let all = UserDefaults.standard.dictionary(forKey: PreferenceKeys.hotKeys),
-              let entry = all[hotKey.rawValue] as? [String: Int],
-              let code = entry["keyCode"], let mods = entry["modifiers"] else { return nil }
-        return .init(keyCode: UInt32(code), modifiers: UInt32(mods))
-    }
-
-    /// Persist in the legacy `hotKeys` schema: {identifier: {keyCode, modifiers}}
-    /// with Carbon modifier masks (PTKeyCombo plistRepresentation).
-    private func storeCombo(_ combo: HotKeyCenter.Combo, for hotKey: MenuHotKey) {
-        var all = UserDefaults.standard.dictionary(forKey: PreferenceKeys.hotKeys) ?? [:]
-        all[hotKey.rawValue] = ["keyCode": Int(combo.keyCode), "modifiers": Int(combo.modifiers)]
-        UserDefaults.standard.set(all, forKey: PreferenceKeys.hotKeys)
+    /// The stored binding: a combo, nil when cleared, or the default.
+    func currentCombo(for hotKey: MenuHotKey) -> HotKeyCenter.Combo? {
+        hotKeyBindings.currentCombo(for: hotKey)
     }
 
     /// Build the Main menu in the legacy order (MenuController.m:515-556).

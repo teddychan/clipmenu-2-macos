@@ -9,6 +9,10 @@ import AppKit
 final class StatusItemController {
     private var statusItem: NSStatusItem?
 
+    /// True once `install` has put the item in the menu bar. The Main Menu guard
+    /// reads this, never the showStatusItem preference.
+    var isInstalled: Bool { statusItem != nil }
+
     func install(menu: NSMenu) {
         guard statusItem == nil else { return }
 

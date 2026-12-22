@@ -319,3 +319,11 @@
 "Custom action choices" = "自定义操作选项";
 
 "A backup operation is already running. Please wait for it to finish." = "备份操作正在进行。请等待操作完成。";
+
+/* Clearing a shortcut (#173) */
+"Record Shortcut" = "录制快捷键";
+"Clear Shortcut" = "清除快捷键";
+"Click a shortcut to change it. Press Delete while recording to clear it." = "点按快捷键即可更改。录制时按 Delete 键可清除。";
+"Needed while the menu bar icon is set to None." = "菜单栏图标设为“无”时需要此快捷键。";
+"The Main Menu shortcut is needed while the menu bar icon is set to None." = "菜单栏图标设为“无”时需要主菜单快捷键。";
+"Restore Defaults" = "恢复默认设置";
