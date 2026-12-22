@@ -202,8 +202,13 @@ final class ShortcutRecorderControl: NSView {
     override func accessibilityLabel() -> String? { accessibilityRowLabel }
     override func isAccessibilityEnabled() -> Bool { true }
     override func accessibilityHitTest(_ point: NSPoint) -> Any? {
-        let cross = NSAccessibility.screenRect(fromView: clearButton, rect: clearButton.bounds)
-        return !clearButton.isHidden && cross.contains(point) ? clearButton : accessibilityField
+        // AppKit declares this callback nonisolated but always calls it on the
+        // main thread, so reading the views' state here is safe.
+        let onCross = MainActor.assumeIsolated {
+            let cross = NSAccessibility.screenRect(fromView: clearButton, rect: clearButton.bounds)
+            return !clearButton.isHidden && cross.contains(point)
+        }
+        return onCross ? clearButton : accessibilityField
     }
     /// Keyboard focus on the recorder is focus on its field.
     override var accessibilityFocusedUIElement: Any? { accessibilityField }
